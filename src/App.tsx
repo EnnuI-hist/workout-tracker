@@ -20,7 +20,7 @@ import type {
   WorkoutEntry,
   WorkoutProgram,
 } from './types/workout.ts';
-import { createDraftExercises, generateId, getTodayISO } from './utils/calculations.ts';
+import { generateId, getTodayISO } from './utils/calculations.ts';
 import { DEFAULT_PROGRAM } from './utils/defaultProgram.ts';
 import {
   loadDatabase,
@@ -29,34 +29,13 @@ import {
   saveEntryDraft,
 } from './utils/storage.ts';
 
-function buildFreshDraft(program: ProgramExercise[], entries: WorkoutEntry[]): WorkoutDraftState {
+function buildFreshDraft(): WorkoutDraftState {
   return {
     date: getTodayISO(),
     notes: '',
-    exercises: createDraftExercises(program, entries),
+    exercises: [],
     textMode: false,
     rawText: '',
-  };
-}
-
-function syncDraftExercises(
-  prevDraft: WorkoutDraftState,
-  nextProgram: ProgramExercise[],
-  entries: WorkoutEntry[]
-): WorkoutDraftState {
-  const existingByName = new Map(
-    prevDraft.exercises
-      .filter((ex) => ex.sets.some((s) => s.reps.trim().length > 0))
-      .map((ex) => [ex.name.trim().toLowerCase(), ex])
-  );
-  const fresh = createDraftExercises(nextProgram, entries);
-  const merged = fresh.map((row) => {
-    const existing = existingByName.get(row.name.trim().toLowerCase());
-    return existing ? { ...existing, category: row.category } : row;
-  });
-  return {
-    ...prevDraft,
-    exercises: merged,
   };
 }
 
@@ -65,17 +44,12 @@ export function App() {
   const [draft, setDraft] = useState<WorkoutDraftState>(() => {
     const saved = loadEntryDraft();
     if (saved) {
-      const hasEnteredReps = saved.exercises.some((ex) =>
-        ex.sets.some((s) => s.reps.trim().length > 0)
-      );
-      if (hasEnteredReps || saved.rawText.trim().length > 0 || db.program.length > 0) {
-        return {
-          ...saved,
-          date: saved.date || getTodayISO(),
-        };
-      }
+      return {
+        ...saved,
+        date: saved.date || getTodayISO(),
+      };
     }
-    return buildFreshDraft(db.program, db.entries);
+    return buildFreshDraft();
   });
   const [activeTab, setActiveTab] = useState<NavTab>('entry');
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
@@ -101,16 +75,15 @@ export function App() {
 
   const handleSaveEntry = useCallback(
     (entry: WorkoutEntry) => {
-      const nextEntries = [entry, ...db.entries];
       setDb((prev) => ({
         ...prev,
         entries: [entry, ...prev.entries],
       }));
-      setDraft(buildFreshDraft(db.program, nextEntries));
+      setDraft(buildFreshDraft());
       showToast('Тренировка сохранена ✓');
       setActiveTab('journal');
     },
-    [db.entries, db.program, showToast]
+    [showToast]
   );
 
   const handleUpdateEntry = useCallback(
@@ -138,7 +111,7 @@ export function App() {
   const handleImportDatabase = useCallback(
     (imported: AppDatabase) => {
       setDb(imported);
-      setDraft(buildFreshDraft(imported.program, imported.entries));
+      setDraft(buildFreshDraft());
       showToast('База тренировок восстановлена из JSON.');
     },
     [showToast]
@@ -153,12 +126,8 @@ export function App() {
         activeProgramId: target.id,
         program: target.exercises,
       }));
-      setDraft((prevDraft) => ({
-        ...prevDraft,
-        exercises: createDraftExercises(target.exercises, db.entries),
-      }));
     },
-    [db.entries, db.programs]
+    [db.programs]
   );
 
   const handleCreateProgram = useCallback((name: string) => {
@@ -172,10 +141,6 @@ export function App() {
       programs: [...prev.programs, newProg],
       activeProgramId: newProg.id,
       program: [],
-    }));
-    setDraft((prevDraft) => ({
-      ...prevDraft,
-      exercises: [],
     }));
   }, []);
 
@@ -201,12 +166,8 @@ export function App() {
         activeProgramId: nextActive ? nextActive.id : null,
         program: nextExercises,
       }));
-      setDraft((prevDraft) => ({
-        ...prevDraft,
-        exercises: createDraftExercises(nextExercises, db.entries),
-      }));
     },
-    [db.activeProgramId, db.entries, db.programs]
+    [db.activeProgramId, db.programs]
   );
 
   const handleUpdateProgram = useCallback(
@@ -235,10 +196,8 @@ export function App() {
           program: nextExercises,
         }));
       }
-
-      setDraft((prevDraft) => syncDraftExercises(prevDraft, nextExercises, db.entries));
     },
-    [db.activeProgramId, db.entries, db.programs]
+    [db.activeProgramId, db.programs]
   );
 
   const handleChangeExerciseCategory = useCallback(
@@ -268,6 +227,74 @@ export function App() {
         ...prevDraft,
         exercises: prevDraft.exercises.map((ex) =>
           ex.name.trim().toLowerCase() === targetKey ? { ...ex, category } : ex
+        ),
+      }));
+    },
+    [db.activeProgramId, db.programs]
+  );
+
+  const handleChangeExerciseRange = useCallback(
+    (exerciseName: string, rawMin: number, rawMax: number) => {
+      const targetKey = exerciseName.trim().toLowerCase();
+      if (!targetKey) return;
+      const targetRepMin = Math.max(1, Math.round(rawMin));
+      const targetRepMax = Math.max(targetRepMin, Math.round(rawMax));
+      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
+
+      setDb((prev) => ({
+        ...prev,
+        programs: prev.programs.map((p) =>
+          p.id === currentActiveId
+            ? {
+                ...p,
+                exercises: p.exercises.map((ex) =>
+                  ex.name.trim().toLowerCase() === targetKey
+                    ? { ...ex, targetRepMin, targetRepMax }
+                    : ex
+                ),
+              }
+            : p
+        ),
+        program: prev.program.map((ex) =>
+          ex.name.trim().toLowerCase() === targetKey
+            ? { ...ex, targetRepMin, targetRepMax }
+            : ex
+        ),
+      }));
+
+      setDraft((prevDraft) => ({
+        ...prevDraft,
+        exercises: prevDraft.exercises.map((ex) =>
+          ex.name.trim().toLowerCase() === targetKey
+            ? { ...ex, targetRepMin, targetRepMax }
+            : ex
+        ),
+      }));
+    },
+    [db.activeProgramId, db.programs]
+  );
+
+  const handleChangeExerciseSets = useCallback(
+    (exerciseName: string, rawSets: number) => {
+      const targetKey = exerciseName.trim().toLowerCase();
+      if (!targetKey) return;
+      const targetSets = Math.max(1, Math.min(20, Math.round(rawSets)));
+      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
+
+      setDb((prev) => ({
+        ...prev,
+        programs: prev.programs.map((p) =>
+          p.id === currentActiveId
+            ? {
+                ...p,
+                exercises: p.exercises.map((ex) =>
+                  ex.name.trim().toLowerCase() === targetKey ? { ...ex, targetSets } : ex
+                ),
+              }
+            : p
+        ),
+        program: prev.program.map((ex) =>
+          ex.name.trim().toLowerCase() === targetKey ? { ...ex, targetSets } : ex
         ),
       }));
     },
@@ -304,20 +331,16 @@ export function App() {
       }));
     }
 
-    setDraft((prevDraft) => ({
-      ...prevDraft,
-      exercises: createDraftExercises(defaultExercises, db.entries),
-    }));
     showToast('Загружена базовая программа (13 упр. Full-Body).');
-  }, [db.entries, db.programs, showToast]);
+  }, [db.programs, showToast]);
 
   const handleClearEntries = useCallback(() => {
     setDb((prev) => ({
       ...prev,
       entries: [],
     }));
-    setDraft(buildFreshDraft(db.program, []));
-  }, [db.program]);
+    setDraft(buildFreshDraft());
+  }, []);
 
   const handleChangeWeightStep = useCallback((step: 1.25 | 2.5) => {
     setDb((prev) => ({
@@ -416,7 +439,8 @@ export function App() {
             draft={draft}
             onChangeDraft={setDraft}
             onChangeExerciseCategory={handleChangeExerciseCategory}
-            onLoadDefaultProgram={handleResetProgram}
+            onChangeExerciseRange={handleChangeExerciseRange}
+            onChangeExerciseSets={handleChangeExerciseSets}
             onSave={handleSaveEntry}
             onNotify={showToast}
           />

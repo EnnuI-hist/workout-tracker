@@ -10,7 +10,7 @@ import { generateId } from './calculations.ts';
 import { normalizeCategory } from './categories.ts';
 
 const DB_KEY = 'ironpulse_gym_db_v2';
-const DRAFT_KEY = 'ironpulse_entry_draft_v2';
+const DRAFT_KEY = 'ironpulse_entry_draft_v3';
 
 export const DEFAULT_SETTINGS: AppSettings = { weightStep: 2.5 };
 
@@ -114,13 +114,18 @@ function normalizeExercises(rawProgram: unknown): ProgramExercise[] {
             (p as ProgramExercise).name.trim().length > 0
         )
     )
-    .map((p) => ({
-      name: p.name.trim(),
-      category: normalizeCategory(p.category),
-      targetSets: Math.max(1, Math.round(Number(p.targetSets) || 2)),
-      targetRepMin: Math.max(1, Math.round(Number(p.targetRepMin) || 6)),
-      targetRepMax: Math.max(1, Math.round(Number(p.targetRepMax) || 12)),
-    }));
+    .map((p) => {
+      const targetSets = Math.max(1, Math.round(Number(p.targetSets) || 2));
+      const targetRepMin = Math.max(1, Math.round(Number(p.targetRepMin) || 6));
+      const targetRepMax = Math.max(targetRepMin, Math.round(Number(p.targetRepMax) || 12));
+      return {
+        name: p.name.trim(),
+        category: normalizeCategory(p.category),
+        targetSets,
+        targetRepMin,
+        targetRepMax,
+      };
+    });
 }
 
 function normalizePrograms(raw: Partial<AppDatabase>): {

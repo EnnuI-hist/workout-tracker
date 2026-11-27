@@ -48,7 +48,10 @@ export interface DraftSet {
 
 export interface DraftExercise {
   name: string;
+  isCustom?: boolean;
   category?: ExerciseCategory;
+  targetRepMin?: number;
+  targetRepMax?: number;
   sets: DraftSet[];
 }
 

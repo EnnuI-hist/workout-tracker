@@ -177,7 +177,13 @@ export function DataModal({
   };
 
   const updateProgramItem = (idx: number, patch: Partial<ProgramExercise>) => {
-    const next = exercises.map((p, i) => (i === idx ? { ...p, ...patch } : p));
+    const next = exercises.map((p, i) => {
+      if (i !== idx) return p;
+      const merged = { ...p, ...patch };
+      const targetRepMin = Math.max(1, merged.targetRepMin);
+      const targetRepMax = Math.max(targetRepMin, merged.targetRepMax);
+      return { ...merged, targetRepMin, targetRepMax };
+    });
     onUpdateProgram(next);
   };
 

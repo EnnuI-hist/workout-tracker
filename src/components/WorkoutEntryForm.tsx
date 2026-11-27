@@ -12,7 +12,6 @@ import {
   History,
   Layers,
   Plus,
-  RefreshCw,
   Save,
   Sparkles,
   Trash2,
@@ -42,7 +41,6 @@ import {
   sortEntriesNewestFirst,
 } from '../utils/calculations.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle } from '../utils/categories.ts';
-import { DEFAULT_PROGRAM } from '../utils/defaultProgram.ts';
 import { matchToProgramName, parseWorkoutTextDetailed } from '../utils/textParser.ts';
 
 interface WorkoutEntryFormProps {
@@ -52,9 +50,159 @@ interface WorkoutEntryFormProps {
   draft: WorkoutDraftState;
   onChangeDraft: (updater: (prev: WorkoutDraftState) => WorkoutDraftState) => void;
   onChangeExerciseCategory: (exerciseName: string, category: ExerciseCategory) => void;
-  onLoadDefaultProgram: () => void;
+  onChangeExerciseRange: (exerciseName: string, minReps: number, maxReps: number) => void;
+  onChangeExerciseSets: (exerciseName: string, targetSets: number) => void;
   onSave: (entry: WorkoutEntry) => void;
   onNotify: (message: string) => void;
+}
+
+function InlineTargetInputs({
+  setsCount,
+  minReps,
+  maxReps,
+  exerciseName,
+  allowEmptyRange,
+  onChangeSetsCount,
+  onChangeRange,
+}: {
+  setsCount: number;
+  minReps: number | undefined;
+  maxReps: number | undefined;
+  exerciseName: string;
+  allowEmptyRange: boolean;
+  onChangeSetsCount: (nextSets: number) => void;
+  onChangeRange: (nextMin: number | undefined, nextMax: number | undefined) => void;
+}) {
+  const [setsDraft, setSetsDraft] = useState<string | null>(null);
+  const [minDraft, setMinDraft] = useState<string | null>(null);
+  const [maxDraft, setMaxDraft] = useState<string | null>(null);
+
+  const labelPrefix = exerciseName.trim() || 'упражнения';
+
+  return (
+    <div
+      className="relative z-10 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-[10px] font-semibold text-slate-300"
+      title="Подходы × От – До повторений"
+    >
+      <input
+        type="text"
+        inputMode="numeric"
+        value={setsDraft ?? String(setsCount)}
+        aria-label={`Количество подходов для ${labelPrefix}`}
+        onFocus={(e) => {
+          setSetsDraft(String(setsCount));
+          e.target.select();
+        }}
+        onChange={(e) => {
+          const clean = e.target.value.replace(/\D/g, '');
+          setSetsDraft(clean);
+          if (clean !== '') {
+            const parsed = Math.min(20, Math.max(1, parseInt(clean, 10)));
+            onChangeSetsCount(parsed);
+          }
+        }}
+        onBlur={() => {
+          if (setsDraft !== null) {
+            const parsed = parseInt(setsDraft, 10);
+            if (!Number.isNaN(parsed)) {
+              onChangeSetsCount(Math.min(20, Math.max(1, parsed)));
+            }
+            setSetsDraft(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        className="w-6 h-5 rounded-md bg-[#0b0f19] border border-white/10 text-center text-[11px] font-bold text-white tabular-nums outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-500/40 transition"
+      />
+      <span className="text-slate-500 select-none">×</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        value={minDraft ?? (minReps !== undefined ? String(minReps) : '')}
+        placeholder="от"
+        aria-label={`Минимум повторений для ${labelPrefix}`}
+        onFocus={(e) => {
+          setMinDraft(minReps !== undefined ? String(minReps) : '');
+          e.target.select();
+        }}
+        onChange={(e) => {
+          const clean = e.target.value.replace(/\D/g, '');
+          setMinDraft(clean);
+          if (clean === '') {
+            if (allowEmptyRange) onChangeRange(undefined, maxReps);
+            return;
+          }
+          const parsed = Math.min(999, Math.max(1, parseInt(clean, 10)));
+          const nextMax = maxReps !== undefined ? Math.max(parsed, maxReps) : undefined;
+          onChangeRange(parsed, nextMax);
+        }}
+        onBlur={() => {
+          if (minDraft !== null) {
+            if (minDraft === '' && allowEmptyRange) {
+              onChangeRange(undefined, maxReps);
+            } else {
+              const parsed = parseInt(minDraft, 10);
+              if (!Number.isNaN(parsed)) {
+                const clamped = Math.min(999, Math.max(1, parsed));
+                const nextMax = maxReps !== undefined ? Math.max(clamped, maxReps) : undefined;
+                onChangeRange(clamped, nextMax);
+              }
+            }
+            setMinDraft(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        className="w-7 h-5 rounded-md bg-[#0b0f19] border border-white/10 text-center text-[11px] font-bold text-white placeholder:text-slate-600 placeholder:font-normal tabular-nums outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-500/40 transition"
+      />
+      <span className="text-slate-500 select-none">–</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        value={maxDraft ?? (maxReps !== undefined ? String(maxReps) : '')}
+        placeholder="до"
+        aria-label={`Максимум повторений для ${labelPrefix}`}
+        onFocus={(e) => {
+          setMaxDraft(maxReps !== undefined ? String(maxReps) : '');
+          e.target.select();
+        }}
+        onChange={(e) => {
+          const clean = e.target.value.replace(/\D/g, '');
+          setMaxDraft(clean);
+          if (clean === '') {
+            if (allowEmptyRange) onChangeRange(minReps, undefined);
+            return;
+          }
+          const parsed = Math.min(999, Math.max(1, parseInt(clean, 10)));
+          if (minReps === undefined || parsed >= minReps) {
+            onChangeRange(minReps, parsed);
+          }
+        }}
+        onBlur={() => {
+          if (maxDraft !== null) {
+            if (maxDraft === '' && allowEmptyRange) {
+              onChangeRange(minReps, undefined);
+            } else {
+              const parsed = parseInt(maxDraft, 10);
+              if (!Number.isNaN(parsed)) {
+                const clamped = Math.min(999, Math.max(1, parsed));
+                const nextMax = minReps !== undefined ? Math.max(minReps, clamped) : clamped;
+                onChangeRange(minReps, nextMax);
+              }
+            }
+            setMaxDraft(null);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        className="w-7 h-5 rounded-md bg-[#0b0f19] border border-white/10 text-center text-[11px] font-bold text-white placeholder:text-slate-600 placeholder:font-normal tabular-nums outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-500/40 transition"
+      />
+      <span className="text-slate-400 pl-0.5 select-none">повт.</span>
+    </div>
+  );
 }
 
 function parseDraftSets(sets: Array<{ weight: string; reps: string }>): SetEntry[] {
@@ -77,7 +225,8 @@ export function WorkoutEntryForm({
   draft,
   onChangeDraft,
   onChangeExerciseCategory,
-  onLoadDefaultProgram,
+  onChangeExerciseRange,
+  onChangeExerciseSets,
   onSave,
   onNotify,
 }: WorkoutEntryFormProps) {
@@ -106,17 +255,6 @@ export function WorkoutEntryForm({
     if (entries.length === 0) return null;
     return sortEntriesNewestFirst(entries)[0] ?? null;
   }, [entries]);
-
-  const programDiffersFromDefault = useMemo(() => {
-    if (program.length !== DEFAULT_PROGRAM.length) return true;
-    return program.some(
-      (p, i) =>
-        p.name !== DEFAULT_PROGRAM[i].name ||
-        p.targetSets !== DEFAULT_PROGRAM[i].targetSets ||
-        p.targetRepMin !== DEFAULT_PROGRAM[i].targetRepMin ||
-        p.targetRepMax !== DEFAULT_PROGRAM[i].targetRepMax
-    );
-  }, [program]);
 
   const parsedTextPreview = useMemo(() => {
     if (!draft.textMode || !draft.rawText.trim()) {
@@ -170,7 +308,7 @@ export function WorkoutEntryForm({
           }
         }
 
-        if (name) {
+        if (name && !ex.isCustom) {
           const prog = programMap.get(name.toLowerCase());
           const prev = previousMap.get(name.toLowerCase());
           const dp = checkDoubleProgression(currentSets, prog);
@@ -219,11 +357,16 @@ export function WorkoutEntryForm({
   const updateExerciseName = (exIdx: number, name: string) => {
     onChangeDraft((prev) => ({
       ...prev,
-      exercises: prev.exercises.map((ex, i) => (i === exIdx ? { ...ex, name } : ex)),
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx ? { ...ex, name, isCustom: true } : ex
+      ),
     }));
   };
 
   const addSet = (exIdx: number) => {
+    const targetEx = draft.exercises[exIdx];
+    const nextCount = (targetEx?.sets.length ?? 0) + 1;
+    const isProg = Boolean(targetEx && !targetEx.isCustom && programMap.has(targetEx.name.trim().toLowerCase()));
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -241,9 +384,15 @@ export function WorkoutEntryForm({
           : ex
       ),
     }));
+    if (isProg && targetEx) {
+      onChangeExerciseSets(targetEx.name, nextCount);
+    }
   };
 
   const removeSet = (exIdx: number, setIdx: number) => {
+    const targetEx = draft.exercises[exIdx];
+    const nextCount = Math.max(1, (targetEx?.sets.length ?? 1) - 1);
+    const isProg = Boolean(targetEx && !targetEx.isCustom && programMap.has(targetEx.name.trim().toLowerCase()));
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -252,6 +401,50 @@ export function WorkoutEntryForm({
           : ex
       ),
     }));
+    if (isProg && targetEx && targetEx.sets.length > 1) {
+      onChangeExerciseSets(targetEx.name, nextCount);
+    }
+  };
+
+  const handleSetsCountChange = (
+    exIdx: number,
+    exerciseName: string,
+    targetCount: number,
+    isProgramExercise: boolean
+  ) => {
+    const desired = Math.min(20, Math.max(1, targetCount));
+    const currentSets = draft.exercises[exIdx]?.sets ?? [];
+    const prevPerf = isProgramExercise ? previousMap.get(exerciseName.trim().toLowerCase()) : undefined;
+    const nextSets = [...currentSets];
+
+    if (desired > nextSets.length) {
+      while (nextSets.length < desired) {
+        const lastWeight =
+          nextSets[nextSets.length - 1]?.weight ??
+          (prevPerf?.[nextSets.length]?.weight !== undefined
+            ? String(prevPerf[nextSets.length].weight)
+            : prevPerf?.[prevPerf.length - 1]?.weight !== undefined
+            ? String(prevPerf[prevPerf.length - 1].weight)
+            : '');
+        nextSets.push({ weight: lastWeight, reps: '' });
+      }
+    } else if (desired < nextSets.length) {
+      for (let idx = nextSets.length - 1; idx >= 0 && nextSets.length > desired; idx--) {
+        if (nextSets.length <= 1) break;
+        if (nextSets[idx].reps.trim() === '') {
+          nextSets.splice(idx, 1);
+        }
+      }
+    }
+
+    onChangeDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) => (i === exIdx ? { ...ex, sets: nextSets } : ex)),
+    }));
+
+    if (isProgramExercise && exerciseName.trim()) {
+      onChangeExerciseSets(exerciseName, nextSets.length);
+    }
   };
 
   const addCustomExercise = () => {
@@ -261,14 +454,42 @@ export function WorkoutEntryForm({
         ...prev.exercises,
         {
           name: '',
+          isCustom: true,
           category: 'Другое',
-          sets: [
-            { weight: '', reps: '' },
-            { weight: '', reps: '' },
-          ],
+          targetRepMin: undefined,
+          targetRepMax: undefined,
+          sets: [{ weight: '', reps: '' }],
         },
       ],
     }));
+  };
+
+  const handleRangeChange = (
+    exIdx: number,
+    exerciseName: string,
+    nextMin: number | undefined,
+    nextMax: number | undefined,
+    isProgramExercise: boolean
+  ) => {
+    if (isProgramExercise && exerciseName.trim()) {
+      const cleanMin = Math.max(1, nextMin ?? 1);
+      const cleanMax = Math.max(cleanMin, nextMax ?? cleanMin);
+      onChangeExerciseRange(exerciseName, cleanMin, cleanMax);
+    } else {
+      const cleanMin = nextMin !== undefined ? Math.max(1, nextMin) : undefined;
+      const cleanMax =
+        nextMax !== undefined
+          ? cleanMin !== undefined
+            ? Math.max(cleanMin, nextMax)
+            : Math.max(1, nextMax)
+          : undefined;
+      onChangeDraft((prev) => ({
+        ...prev,
+        exercises: prev.exercises.map((ex, i) =>
+          i === exIdx ? { ...ex, targetRepMin: cleanMin, targetRepMax: cleanMax } : ex
+        ),
+      }));
+    }
   };
 
   const handleCategoryChange = (
@@ -359,8 +580,17 @@ export function WorkoutEntryForm({
     onChangeDraft((prev) => ({
       ...prev,
       notes: '',
+      exercises: [],
+    }));
+  };
+
+  const handleLoadFromProgram = () => {
+    if (program.length === 0) return;
+    onChangeDraft((prev) => ({
+      ...prev,
       exercises: createDraftExercises(program, entries),
     }));
+    onNotify(`Загружено из программы: ${program.length} упр.`);
   };
 
   const handleInsertTextTemplate = () => {
@@ -419,6 +649,9 @@ export function WorkoutEntryForm({
         if (matched) {
           return {
             name: p.name,
+            category: p.category,
+            targetRepMin: p.targetRepMin,
+            targetRepMax: p.targetRepMax,
             sets: matched.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
           };
         }
@@ -427,6 +660,9 @@ export function WorkoutEntryForm({
         const prevPerf = previousMap.get(p.name.toLowerCase());
         return {
           name: p.name,
+          category: p.category,
+          targetRepMin: p.targetRepMin,
+          targetRepMax: p.targetRepMax,
           sets: Array.from({ length: p.targetSets }, (_, i) => {
             const ps = prevPerf?.[i] ?? prevPerf?.[prevPerf.length - 1];
             return { weight: ps ? String(ps.weight) : '', reps: '' };
@@ -437,6 +673,10 @@ export function WorkoutEntryForm({
       for (const extra of extras) {
         baseRows.push({
           name: extra.name,
+          isCustom: true,
+          category: 'Другое',
+          targetRepMin: undefined,
+          targetRepMax: undefined,
           sets: extra.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
         });
       }
@@ -567,23 +807,25 @@ export function WorkoutEntryForm({
                     <span className="sm:hidden">Прошлая</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={handleClearTable}
-                  title="Очистить введённые повторения"
-                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition"
-                >
-                  <Eraser className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Очистить</span>
-                </button>
-                {programDiffersFromDefault && (
+                {draft.exercises.length > 0 && (
                   <button
                     type="button"
-                    onClick={onLoadDefaultProgram}
-                    className="h-9 px-2.5 rounded-xl bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-400/35 text-xs font-semibold text-emerald-300 flex items-center gap-1.5 transition"
+                    onClick={handleClearTable}
+                    title="Удалить все карточки упражнений"
+                    className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Загрузить мою программу</span>
+                    <Eraser className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Очистить</span>
+                  </button>
+                )}
+                {program.length > 0 && draft.exercises.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleLoadFromProgram}
+                    className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-blue-400" />
+                    <span>Из программы</span>
                   </button>
                 )}
               </div>
@@ -717,25 +959,57 @@ export function WorkoutEntryForm({
             /* ─── Compact 2-Column Grid of Exercise Cards ─── */
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
               {draft.exercises.length === 0 ? (
-                <div className="xl:col-span-2 rounded-2xl bg-[#111827] border border-dashed border-white/15 p-8 text-center space-y-2.5">
+                <div className="xl:col-span-2 rounded-2xl bg-[#111827] border border-dashed border-white/15 p-8 text-center space-y-4">
                   <Dumbbell className="w-7 h-7 text-slate-500 mx-auto" />
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">
-                      Список упражнений пока пуст
+                      Список упражнений пуст
                     </p>
                     <p className="text-xs text-slate-400">
-                      Добавьте упражнения вручную, создайте программу в разделе «Программа / JSON» или загрузите базовую.
+                      Добавьте упражнения вручную с нуля{program.length > 0 ? ' или загрузите из выбранной программы.' : '.'}
                     </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={addCustomExercise}
+                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-blue-600/20 transition"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Добавить упражнение</span>
+                    </button>
+                    {program.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleLoadFromProgram}
+                        className="h-10 px-4 rounded-xl bg-[#0b0f19] hover:bg-slate-800 border border-white/10 hover:border-white/25 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        <Layers className="w-4 h-4 text-blue-400" />
+                        <span>Загрузить из программы ({program.length})</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
                 draft.exercises.map((ex, exIdx) => {
-                  const prog = programMap.get(ex.name.trim().toLowerCase());
-                  const prev = previousMap.get(ex.name.trim().toLowerCase());
+                  const prog = ex.isCustom ? undefined : programMap.get(ex.name.trim().toLowerCase());
+                  const prev = ex.isCustom ? null : (previousMap.get(ex.name.trim().toLowerCase()) ?? null);
                   const isProgramExercise = Boolean(prog);
                   const currentCategory: ExerciseCategory =
                     prog?.category ?? ex.category ?? 'Другое';
                   const accent = getCategoryStyle(currentCategory);
+                  const repMin = prog?.targetRepMin ?? ex.targetRepMin;
+                  const repMax = prog?.targetRepMax ?? ex.targetRepMax;
+                  const repsPlaceholder =
+                    repMin !== undefined && repMax !== undefined
+                      ? repMin === repMax
+                        ? String(repMin)
+                        : `${repMin}-${repMax}`
+                      : repMin !== undefined
+                      ? String(repMin)
+                      : repMax !== undefined
+                      ? String(repMax)
+                      : 'повт';
 
                   const currentSets = parseDraftSets(ex.sets);
                   const dp = checkDoubleProgression(currentSets, prog);
@@ -781,37 +1055,38 @@ export function WorkoutEntryForm({
                                 {ex.name}
                               </h3>
                             ) : (
-                              <div className="flex items-center gap-1 flex-1 min-w-0">
-                                <input
-                                  type="text"
-                                  value={ex.name}
-                                  onChange={(e) => updateExerciseName(exIdx, e.target.value)}
-                                  placeholder="Название упражнения..."
-                                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs font-semibold text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => removeCustomExercise(exIdx)}
-                                  title="Удалить упражнение из записи"
-                                  className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center shrink-0 transition"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
+                              <input
+                                type="text"
+                                value={ex.name}
+                                onChange={(e) => updateExerciseName(exIdx, e.target.value)}
+                                placeholder="Название упражнения..."
+                                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs font-semibold text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
+                              />
                             )}
                           </div>
 
-                          {showBadge && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {showBadge && (
+                              <button
+                                type="button"
+                                onClick={() => bumpRowWeight(exIdx)}
+                                title={badgeTitle}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-[10px] font-bold text-emerald-300 shadow-sm active:scale-95 transition"
+                              >
+                                <TrendingUp className="w-3 h-3" />
+                                <span>+ Вес</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => bumpRowWeight(exIdx)}
-                              title={badgeTitle}
-                              className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/45 text-[10px] font-bold text-emerald-300 shadow-sm active:scale-95 transition"
+                              onClick={() => removeCustomExercise(exIdx)}
+                              title="Удалить упражнение"
+                              aria-label={`Удалить упражнение ${ex.name || exIdx + 1}`}
+                              className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
                             >
-                              <TrendingUp className="w-3 h-3" />
-                              <span>+ Вес</span>
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          )}
+                          </div>
                         </div>
 
                         {/* Interactive Category Pill + Target Range Pill */}
@@ -847,11 +1122,30 @@ export function WorkoutEntryForm({
                               ))}
                             </select>
                           </label>
-                          {prog && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-900/90 border border-slate-700/80 text-[10px] font-semibold text-slate-300 tabular-nums">
-                              {prog.targetSets} × {prog.targetRepMin}-{prog.targetRepMax} повт.
-                            </span>
-                          )}
+                          <InlineTargetInputs
+                            setsCount={ex.sets.length}
+                            minReps={repMin}
+                            maxReps={repMax}
+                            exerciseName={ex.name}
+                            allowEmptyRange={!isProgramExercise}
+                            onChangeSetsCount={(nextSets) =>
+                              handleSetsCountChange(
+                                exIdx,
+                                ex.name,
+                                nextSets,
+                                isProgramExercise
+                              )
+                            }
+                            onChangeRange={(nextMin, nextMax) =>
+                              handleRangeChange(
+                                exIdx,
+                                ex.name,
+                                nextMin,
+                                nextMax,
+                                isProgramExercise
+                              )
+                            }
+                          />
                         </div>
                       </div>
 
@@ -859,11 +1153,6 @@ export function WorkoutEntryForm({
                       <div className="flex flex-wrap items-center gap-1.5">
                         {ex.sets.map((s, sIdx) => {
                           const prevSet = prev?.[sIdx] ?? prev?.[prev.length - 1];
-                          const repsPlaceholder = prevSet
-                            ? String(prevSet.reps)
-                            : prog
-                            ? `${prog.targetRepMin}-${prog.targetRepMax}`
-                            : 'повт';
                           const hasReps = (parseInt(s.reps.trim(), 10) || 0) > 0;
 
                           const cellClasses = isAutofilled
@@ -964,15 +1253,17 @@ export function WorkoutEntryForm({
                 })
               )}
 
-              {/* Add ad-hoc exercise */}
-              <button
-                type="button"
-                onClick={addCustomExercise}
-                className="xl:col-span-2 w-full h-10 rounded-2xl bg-[#111827] hover:bg-[#151e30] border border-dashed border-white/15 hover:border-blue-400/40 text-xs font-semibold text-slate-300 hover:text-blue-300 inline-flex items-center justify-center gap-2 transition"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Добавить дополнительное упражнение</span>
-              </button>
+              {/* Add exercise button (when cards already exist) */}
+              {draft.exercises.length > 0 && (
+                <button
+                  type="button"
+                  onClick={addCustomExercise}
+                  className="xl:col-span-2 w-full h-10 rounded-2xl bg-[#111827] hover:bg-[#151e30] border border-dashed border-white/15 hover:border-blue-400/40 text-xs font-semibold text-slate-300 hover:text-blue-300 inline-flex items-center justify-center gap-2 transition"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Добавить упражнение</span>
+                </button>
+              )}
             </div>
           )}
 

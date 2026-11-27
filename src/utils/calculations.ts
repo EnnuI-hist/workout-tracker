@@ -183,20 +183,24 @@ export function findPreviousPerformance(
 
 export function createDraftExercises(
   program: ProgramExercise[],
-  entries: WorkoutEntry[]
+  _entries: WorkoutEntry[] = []
 ): DraftExercise[] {
   return program
     .filter((p) => p.name.trim().length > 0)
     .map((p) => {
-      const prev = findPreviousPerformance(entries, p.name);
-      const sets = Array.from({ length: p.targetSets }, (_, i) => {
-        const prevSet = prev?.[i] ?? prev?.[prev.length - 1];
-        return {
-          weight: prevSet ? String(prevSet.weight) : '',
-          reps: '',
-        };
-      });
-      return { name: p.name, category: normalizeCategory(p.category), sets };
+      const sets = Array.from({ length: p.targetSets }, () => ({
+        weight: '',
+        reps: '',
+      }));
+      const minReps = Math.max(1, p.targetRepMin);
+      const maxReps = Math.max(minReps, p.targetRepMax);
+      return {
+        name: p.name,
+        category: normalizeCategory(p.category),
+        targetRepMin: minReps,
+        targetRepMax: maxReps,
+        sets,
+      };
     });
 }
 
