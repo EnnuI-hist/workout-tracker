@@ -21,7 +21,12 @@ import type {
   WorkoutEntry,
   WorkoutProgram,
 } from './types/workout.ts';
-import { findLastBodyWeight, generateId, getTodayISO } from './utils/calculations.ts';
+import {
+  createDraftExercises,
+  findLastBodyWeight,
+  generateId,
+  getTodayISO,
+} from './utils/calculations.ts';
 import { DEFAULT_PROGRAM } from './utils/defaultProgram.ts';
 import {
   loadDatabase,
@@ -31,14 +36,28 @@ import {
   saveEntryDraft,
 } from './utils/storage.ts';
 
-function buildFreshDraft(entries: WorkoutEntry[] = []): WorkoutDraftState {
+function hasDraftProgress(d: WorkoutDraftState): boolean {
+  if (d.notes.trim().length > 0) return true;
+  if ((d.duration ?? '').trim().length > 0) return true;
+  return d.exercises.some(
+    (ex) =>
+      (ex.actualMaxReps ?? '').trim() !== '' ||
+      (ex.actualMinReps ?? '').trim() !== '' ||
+      ex.sets.some((s) => s.reps.trim() !== '')
+  );
+}
+
+function buildFreshDraft(
+  program: ProgramExercise[] = [],
+  entries: WorkoutEntry[] = []
+): WorkoutDraftState {
   const lastBodyWeight = findLastBodyWeight(entries);
   return {
     date: getTodayISO(),
     notes: '',
     bodyWeight: lastBodyWeight !== undefined ? String(lastBodyWeight) : '',
     duration: '',
-    exercises: [],
+    exercises: program.length > 0 ? createDraftExercises(program, entries) : [],
     textMode: false,
     rawText: '',
   };
@@ -53,7 +72,26 @@ export function App() {
         db.program.map((p) => [p.name.trim().toLowerCase(), p])
       );
       const lastBodyWeight = findLastBodyWeight(db.entries);
-      return {
+      const migratedExercises = saved.exercises.map((ex) => {
+        const prog =
+          !ex.isCustom && ex.targetRepMin === undefined
+            ? programByName.get(ex.name.trim().toLowerCase())
+            : undefined;
+        const legacyWeight =
+          ex.weight !== undefined
+            ? ex.weight
+            : ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '';
+        return {
+          ...ex,
+          id: ex.id || generateId(),
+          weight: legacyWeight,
+          category: ex.category ?? prog?.category,
+          targetRepMin: ex.targetRepMin ?? prog?.targetRepMin,
+          targetRepMax: ex.targetRepMax ?? prog?.targetRepMax,
+        };
+      });
+
+      const hydrated: WorkoutDraftState = {
         ...saved,
         date: saved.date || getTodayISO(),
         bodyWeight:
@@ -63,27 +101,18 @@ export function App() {
             ? String(lastBodyWeight)
             : '',
         duration: saved.duration ?? '',
-        exercises: saved.exercises.map((ex) => {
-          const prog =
-            !ex.isCustom && ex.targetRepMin === undefined
-              ? programByName.get(ex.name.trim().toLowerCase())
-              : undefined;
-          const legacyWeight =
-            ex.weight !== undefined
-              ? ex.weight
-              : ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '';
-          return {
-            ...ex,
-            id: ex.id || generateId(),
-            weight: legacyWeight,
-            category: ex.category ?? prog?.category,
-            targetRepMin: ex.targetRepMin ?? prog?.targetRepMin,
-            targetRepMax: ex.targetRepMax ?? prog?.targetRepMax,
-          };
-        }),
+        exercises: migratedExercises,
       };
+
+      if (hydrated.exercises.length === 0 && !hasDraftProgress(hydrated) && db.program.length > 0) {
+        return {
+          ...hydrated,
+          exercises: createDraftExercises(db.program, db.entries),
+        };
+      }
+      return hydrated;
     }
-    return buildFreshDraft(db.entries);
+    return buildFreshDraft(db.program, db.entries);
   });
   const [activeTab, setActiveTab] = useState<NavTab>('entry');
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
@@ -107,6 +136,19 @@ export function App() {
 
   /* ─── Handlers ─── */
 
+  const syncDraftIfNotStarted = useCallback(
+    (nextProgram: ProgramExercise[], entriesList: WorkoutEntry[]) => {
+      setDraft((prevDraft) => {
+        if (hasDraftProgress(prevDraft)) return prevDraft;
+        return {
+          ...prevDraft,
+          exercises: createDraftExercises(nextProgram, entriesList),
+        };
+      });
+    },
+    []
+  );
+
   const handleSaveEntry = useCallback(
     (entry: WorkoutEntry) => {
       const nextEntries = [entry, ...db.entries];
@@ -114,11 +156,11 @@ export function App() {
         ...prev,
         entries: [entry, ...prev.entries],
       }));
-      setDraft(buildFreshDraft(nextEntries));
+      setDraft(buildFreshDraft(db.program, nextEntries));
       showToast('Тренировка сохранена ✓');
       setActiveTab('journal');
     },
-    [db.entries, showToast]
+    [db.entries, db.program, showToast]
   );
 
   const handleUpdateEntry = useCallback(
@@ -146,7 +188,7 @@ export function App() {
   const handleImportDatabase = useCallback(
     (imported: AppDatabase) => {
       setDb(imported);
-      setDraft(buildFreshDraft(imported.entries));
+      setDraft(buildFreshDraft(imported.program, imported.entries));
       showToast('База тренировок восстановлена из JSON.');
     },
     [showToast]
@@ -161,8 +203,9 @@ export function App() {
         activeProgramId: target.id,
         program: target.exercises,
       }));
+      syncDraftIfNotStarted(target.exercises, db.entries);
     },
-    [db.programs]
+    [db.entries, db.programs, syncDraftIfNotStarted]
   );
 
   const handleCreateProgram = useCallback(
@@ -179,9 +222,10 @@ export function App() {
         activeProgramId: newProg.id,
         program: initialExercises,
       }));
+      syncDraftIfNotStarted(initialExercises, db.entries);
       return newId;
     },
-    []
+    [db.entries, syncDraftIfNotStarted]
   );
 
   const handleRenameProgram = useCallback((programId: string, name: string) => {
@@ -206,8 +250,9 @@ export function App() {
         activeProgramId: nextActive ? nextActive.id : null,
         program: nextExercises,
       }));
+      syncDraftIfNotStarted(nextExercises, db.entries);
     },
-    [db.activeProgramId, db.programs]
+    [db.activeProgramId, db.entries, db.programs, syncDraftIfNotStarted]
   );
 
   const handleUpdateProgramExercises = useCallback(
@@ -219,8 +264,11 @@ export function App() {
         ),
         program: prev.activeProgramId === programId ? nextExercises : prev.program,
       }));
+      if (db.activeProgramId === programId) {
+        syncDraftIfNotStarted(nextExercises, db.entries);
+      }
     },
-    []
+    [db.activeProgramId, db.entries, syncDraftIfNotStarted]
   );
 
   const handleResetProgram = useCallback((): string => {
@@ -242,6 +290,7 @@ export function App() {
         activeProgramId: existingDefault.id,
         program: defaultExercises,
       }));
+      syncDraftIfNotStarted(defaultExercises, db.entries);
       showToast('Загружена базовая программа «Full-Body» (13 упр.).');
       return existingDefault.id;
     }
@@ -258,18 +307,19 @@ export function App() {
       activeProgramId: created.id,
       program: defaultExercises,
     }));
+    syncDraftIfNotStarted(defaultExercises, db.entries);
 
     showToast('Загружена базовая программа «Full-Body» (13 упр.).');
     return createdId;
-  }, [db.programs, showToast]);
+  }, [db.entries, db.programs, showToast, syncDraftIfNotStarted]);
 
   const handleClearEntries = useCallback(() => {
     setDb((prev) => ({
       ...prev,
       entries: [],
     }));
-    setDraft(buildFreshDraft([]));
-  }, []);
+    setDraft(buildFreshDraft(db.program, []));
+  }, [db.program]);
 
   const handleChangeWeightStep = useCallback((step: 1.25 | 2.5) => {
     setDb((prev) => ({
@@ -338,15 +388,33 @@ export function App() {
     { id: 'analytics', label: 'Аналитика', icon: BarChart3 },
   ];
 
+  const handleSwitchTab = useCallback(
+    (tab: NavTab) => {
+      if (
+        tab === 'entry' &&
+        draft.exercises.length === 0 &&
+        !hasDraftProgress(draft) &&
+        db.program.length > 0
+      ) {
+        setDraft((prev) => ({
+          ...prev,
+          exercises: createDraftExercises(db.program, db.entries),
+        }));
+      }
+      setActiveTab(tab);
+    },
+    [db.entries, db.program, draft]
+  );
+
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#0B0E14] text-slate-100 flex flex-col">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 bg-[#090d16]/85 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 bg-[#0B0E14]/90 backdrop-blur-md border-b border-white/10">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-3">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-emerald-500 flex items-center justify-center shadow-lg shadow-blue-500/20">
-              <Dumbbell className="w-5 h-5 text-slate-950 stroke-[2.4]" />
+            <div className="w-9 h-9 rounded-xl bg-[#12161F] border border-white/15 flex items-center justify-center">
+              <Dumbbell className="w-5 h-5 text-blue-400 stroke-[2.2]" />
             </div>
             <div>
               <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white leading-none">
@@ -359,7 +427,7 @@ export function App() {
           </div>
 
           {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-1 bg-[#111827] border border-white/10 p-1 rounded-xl">
+          <nav className="hidden md:flex items-center gap-1 bg-[#12161F] border border-white/10 p-1 rounded-xl">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -367,10 +435,10 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleSwitchTab(item.id)}
                   className={`relative px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
                     isActive
-                      ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
+                      ? 'bg-blue-600 text-white'
                       : 'text-slate-400 hover:text-white hover:bg-white/5'
                   }`}
                 >
@@ -379,7 +447,7 @@ export function App() {
                   {item.badge !== undefined && (
                     <span
                       className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
-                        isActive ? 'bg-blue-500/60 text-white' : 'bg-[#0b0f19] text-slate-300 border border-white/10'
+                        isActive ? 'bg-blue-500/60 text-white' : 'bg-[#0B0E14] text-slate-300 border border-white/10'
                       }`}
                     >
                       {item.badge}
@@ -395,7 +463,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setIsDataModalOpen(true)}
-              className="h-9 px-3 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
+              className="h-9 px-3.5 rounded-xl bg-[#12161F] hover:bg-[#171C28] border border-white/10 hover:border-white/20 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition"
             >
               <Database className="w-3.5 h-3.5 text-blue-400" />
               <span className="hidden sm:inline">Программа / JSON</span>
@@ -406,7 +474,7 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-6 pb-24 md:pb-12">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 pb-24 md:pb-12">
         {activeTab === 'entry' && (
           <WorkoutEntryForm
             program={db.program}
@@ -450,7 +518,7 @@ export function App() {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090d16]/95 backdrop-blur-xl border-t border-white/10 px-2 py-1.5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#0B0E14]/95 backdrop-blur-md border-t border-white/10 px-2 py-1.5">
         <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -459,10 +527,10 @@ export function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => handleSwitchTab(item.id)}
                 className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl transition ${
                   isActive
-                    ? 'text-blue-400 bg-blue-500/12'
+                    ? 'text-blue-400 bg-white/[0.06]'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
@@ -483,7 +551,7 @@ export function App() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="animate-toast-in fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 rounded-2xl bg-[#111827] border border-emerald-400/40 shadow-2xl shadow-black/50 px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-emerald-100">
+        <div className="animate-toast-in fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:max-w-sm z-50 rounded-2xl bg-[#12161F] border border-white/15 shadow-xl px-4 py-3 flex items-center gap-2.5 text-xs sm:text-sm text-slate-100">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span className="font-medium">{toast}</span>
         </div>

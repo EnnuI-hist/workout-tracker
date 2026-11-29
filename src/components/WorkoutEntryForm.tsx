@@ -5,13 +5,11 @@ import {
   Clock,
   Dumbbell,
   Eraser,
-  Flame,
   History,
   Layers,
   Plus,
   Save,
   Scale,
-  Sparkles,
   Trash2,
   TrendingUp,
 } from 'lucide-react';
@@ -328,7 +326,6 @@ export function WorkoutEntryForm({
     let completedSets = 0;
     let totalTonnage = 0;
     let filledExercises = 0;
-    const progressionHints: Array<{ name: string; source: 'current' | 'previous' }> = [];
 
     for (const ex of draft.exercises) {
       const name = ex.name.trim();
@@ -338,22 +335,6 @@ export function WorkoutEntryForm({
         filledExercises++;
         completedSets += parsed.plannedSets ?? currentSets.length;
         totalTonnage += exerciseTonnage(parsed);
-      }
-
-      if (name) {
-        const progTarget = buildProgressionTarget(ex);
-        const prev = previousMap.get(name.toLowerCase());
-        const dp = checkDoubleProgression(currentSets, progTarget);
-        const dpPrev = prev ? checkDoubleProgression(prev.sets, progTarget) : null;
-        const prevMaxW = prev ? Math.max(...prev.sets.map((s) => s.weight)) : 0;
-        const currW = parseExerciseWeight(ex);
-        const alreadyRaised = prev !== undefined && (ex.weight ?? '').trim() !== '' && currW > prevMaxW;
-
-        if (dp.shouldIncrease) {
-          progressionHints.push({ name, source: 'current' });
-        } else if (dpPrev?.shouldIncrease && !alreadyRaised) {
-          progressionHints.push({ name, source: 'previous' });
-        }
       }
     }
 
@@ -366,9 +347,8 @@ export function WorkoutEntryForm({
       progressPct,
       completedSets,
       totalTonnage: Math.round(totalTonnage),
-      progressionHints,
     };
-  }, [draft.exercises, previousMap]);
+  }, [draft.exercises]);
 
   /* ─── Handlers ─── */
 
@@ -634,14 +614,14 @@ export function WorkoutEntryForm({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Top Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+          <h2 className="text-xl sm:text-2xl lg:text-[26px] font-bold text-white tracking-tight">
             Новая запись тренировки
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs sm:text-[13px] text-slate-400 mt-1">
             {program.length > 0
               ? `Активная программа${activeProgramName ? `: ${activeProgramName}` : ''} · ${program.length} упр.`
               : activeProgramName
@@ -657,7 +637,7 @@ export function WorkoutEntryForm({
               value={draft.date}
               onChange={(e) => onChangeDraft((prev) => ({ ...prev, date: e.target.value }))}
               aria-label="Дата тренировки"
-              className="h-9 px-3 rounded-xl bg-[#111827] border border-white/10 text-xs font-medium text-slate-200 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
+              className="h-10 px-3 rounded-xl bg-[#12161F] border border-white/10 text-xs sm:text-[13px] font-medium text-slate-200 outline-none focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20 transition"
             />
             {(() => {
               const dateVal = draft.date || getTodayISO();
@@ -667,7 +647,7 @@ export function WorkoutEntryForm({
               return (
                 <span
                   title={`День недели: ${weekdayLong}`}
-                  className="h-9 px-2.5 rounded-xl bg-[#111827] border border-white/10 text-xs font-semibold text-blue-300 inline-flex items-center select-none"
+                  className="h-10 px-3 rounded-xl bg-[#12161F] border border-white/10 text-xs sm:text-[13px] font-medium text-slate-300 inline-flex items-center select-none"
                 >
                   <span className="sm:hidden">{weekdayShort}</span>
                   <span className="hidden sm:inline">{weekdayLong}</span>
@@ -678,10 +658,10 @@ export function WorkoutEntryForm({
 
           <label
             title="Действующий вес тела (кг)"
-            className="h-9 px-2.5 rounded-xl bg-[#111827] border border-white/10 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/30 flex items-center gap-1.5 transition"
+            className="h-10 px-3 rounded-xl bg-[#12161F] border border-white/10 focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/20 flex items-center gap-1.5 transition"
           >
-            <Scale className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-            <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">Вес:</span>
+            <Scale className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-xs font-medium text-slate-400 hidden sm:inline">Вес:</span>
             <input
               type="number"
               step="0.1"
@@ -694,17 +674,17 @@ export function WorkoutEntryForm({
               }
               placeholder={lastBodyWeight !== undefined ? String(lastBodyWeight) : '82.5'}
               aria-label="Действующий вес (кг)"
-              className="w-12 bg-transparent text-xs font-semibold text-white placeholder:text-slate-500 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              className="w-12 bg-transparent text-xs sm:text-[13px] font-semibold text-white placeholder:text-slate-500 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
-            <span className="text-[11px] text-slate-500 select-none">кг</span>
+            <span className="text-xs text-slate-500 select-none">кг</span>
           </label>
 
           <label
             title="Время тренировки (мин)"
-            className="h-9 px-2.5 rounded-xl bg-[#111827] border border-white/10 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/30 flex items-center gap-1.5 transition"
+            className="h-10 px-3 rounded-xl bg-[#12161F] border border-white/10 focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/20 flex items-center gap-1.5 transition"
           >
-            <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span className="text-[11px] font-medium text-slate-400 hidden sm:inline">Время:</span>
+            <Clock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="text-xs font-medium text-slate-400 hidden sm:inline">Время:</span>
             <input
               type="number"
               step="1"
@@ -720,25 +700,25 @@ export function WorkoutEntryForm({
               }
               placeholder="65"
               aria-label="Время тренировки (мин)"
-              className="w-10 bg-transparent text-xs font-semibold text-white placeholder:text-slate-500 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              className="w-10 bg-transparent text-xs sm:text-[13px] font-semibold text-white placeholder:text-slate-500 outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
             />
-            <span className="text-[11px] text-slate-500 select-none">мин</span>
+            <span className="text-xs text-slate-500 select-none">мин</span>
           </label>
         </div>
       </div>
 
-      {/* 2-Column Desktop Layout (70% / 30%) */}
-      <div className="grid grid-cols-1 lg:grid-cols-[7fr_3fr] gap-4 items-start">
+      {/* 2-Column Desktop Layout (67% / 33%) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* ─── Left Column: Workout Exercise Cards ─── */}
-        <div className="space-y-3 min-w-0">
+        <div className="lg:col-span-8 space-y-3.5 min-w-0">
           {/* Notes + Quick tools */}
-          <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex flex-col sm:flex-row gap-2.5">
             <input
               type="text"
               value={draft.notes}
               onChange={(e) => onChangeDraft((prev) => ({ ...prev, notes: e.target.value }))}
               placeholder="Заметка к тренировке (самочувствие, нюансы — необязательно)..."
-              className="flex-1 h-9 px-3.5 rounded-xl bg-[#111827] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:bg-[#0b0f19] focus:border-blue-400/70 focus:ring-2 focus:ring-blue-500/30 transition"
+              className="flex-1 h-10 px-3.5 rounded-xl bg-[#12161F] border border-white/10 text-xs sm:text-[13px] text-white placeholder:text-slate-500 outline-none focus:bg-[#0B0E14] focus:border-blue-500/60 focus:ring-2 focus:ring-blue-500/20 transition"
             />
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -747,7 +727,7 @@ export function WorkoutEntryForm({
                   type="button"
                   onClick={handleFillAllFromPrevious}
                   title="Заполнить пустые упражнения результатами прошлой тренировки"
-                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition"
+                  className="h-10 px-3 rounded-xl bg-[#12161F] hover:bg-[#171C28] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition"
                 >
                   <History className="w-3.5 h-3.5 text-blue-400" />
                   <span className="hidden sm:inline">Как в прошлый раз</span>
@@ -759,7 +739,7 @@ export function WorkoutEntryForm({
                   type="button"
                   onClick={handleClearTable}
                   title="Удалить все карточки упражнений"
-                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition"
+                  className="h-10 px-3 rounded-xl bg-[#12161F] hover:bg-[#171C28] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1.5 transition"
                 >
                   <Eraser className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Очистить</span>
@@ -769,7 +749,7 @@ export function WorkoutEntryForm({
                 <button
                   type="button"
                   onClick={handleLoadFromProgram}
-                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition"
+                  className="h-10 px-3 rounded-xl bg-[#12161F] hover:bg-[#171C28] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition"
                 >
                   <Layers className="w-3.5 h-3.5 text-blue-400" />
                   <span>Из программы</span>
@@ -778,10 +758,10 @@ export function WorkoutEntryForm({
             </div>
           </div>
 
-          {/* ─── Compact 2-Column Grid of Exercise Cards ─── */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          {/* ─── 2-Column Grid of Exercise Cards ─── */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
               {draft.exercises.length === 0 ? (
-                <div className="xl:col-span-2 rounded-2xl bg-[#111827] border border-dashed border-white/15 p-8 text-center space-y-4">
+                <div className="xl:col-span-2 rounded-2xl bg-[#12161F] border border-dashed border-white/10 p-10 text-center space-y-4">
                   <Dumbbell className="w-7 h-7 text-slate-500 mx-auto" />
                   <div className="space-y-1">
                     <p className="text-sm font-semibold text-slate-200">
@@ -795,7 +775,7 @@ export function WorkoutEntryForm({
                     <button
                       type="button"
                       onClick={() => setIsPickerOpen(true)}
-                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-blue-600/20 transition"
+                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Добавить упражнение</span>
@@ -804,7 +784,7 @@ export function WorkoutEntryForm({
                       <button
                         type="button"
                         onClick={handleLoadFromProgram}
-                        className="h-10 px-4 rounded-xl bg-[#0b0f19] hover:bg-slate-800 border border-white/10 hover:border-white/25 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
+                        className="h-10 px-4 rounded-xl bg-[#0B0E14] hover:bg-[#171C28] border border-white/10 hover:border-white/20 text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition"
                       >
                         <Layers className="w-4 h-4 text-blue-400" />
                         <span>Загрузить из программы ({program.length})</span>
@@ -856,14 +836,14 @@ export function WorkoutEntryForm({
                   return (
                     <div
                       key={rowKey}
-                      className={`rounded-2xl border border-l-4 ${accent.borderLeft} p-3.5 flex flex-col justify-between gap-2.5 transition-all duration-200 ${
+                      className={`rounded-2xl border border-l-4 ${accent.borderLeft} p-4 flex flex-col justify-between gap-3 transition-colors duration-150 ${
                         isAutofilled ? 'animate-autofill' : ''
                       } ${
                         showBadge
-                          ? 'bg-gradient-to-br from-emerald-500/[0.08] via-[#111827] to-[#111827] border-emerald-400/35 hover:border-emerald-400/55 shadow-md shadow-emerald-950/20'
+                          ? 'bg-[#12161F] border-emerald-500/35 hover:border-emerald-400/50'
                           : hasAnyFilled
-                          ? 'bg-[#111827] border-blue-400/30 hover:border-blue-400/45 shadow-sm shadow-black/20'
-                          : 'bg-[#111827] border-white/10 hover:border-white/20 hover:bg-[#141c2e]'
+                          ? 'bg-[#12161F] border-blue-500/30 hover:border-blue-400/45'
+                          : 'bg-[#12161F] border-white/10 hover:border-white/20'
                       }`}
                     >
                       {/* Top: Title + Category/Target pills */}
@@ -895,7 +875,7 @@ export function WorkoutEntryForm({
                               <h3
                                 onClick={() => setEditingNameKey(rowKey)}
                                 title="Нажмите, чтобы переименовать в этой тренировке"
-                                className="text-[15px] font-semibold text-white leading-snug tracking-tight break-words min-w-0 cursor-text hover:text-blue-200 transition"
+                                className="text-base font-semibold text-white leading-snug tracking-tight break-words min-w-0 cursor-text hover:text-blue-200 transition"
                               >
                                 {ex.name}
                               </h3>
@@ -974,12 +954,12 @@ export function WorkoutEntryForm({
                       </div>
 
                       {/* Middle: Working Weight + Actual Max–Min Reps Range */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
                         <label
                           title="Рабочий вес для всех подходов (кг)"
-                          className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl bg-[#0b0f19] border border-white/15 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/30 shrink-0 transition"
+                          className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-[#0B0E14] border border-white/10 focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/20 shrink-0 transition"
                         >
-                          <span className="text-[11px] font-medium text-slate-400 select-none">
+                          <span className="text-xs font-medium text-slate-400 select-none">
                             Вес:
                           </span>
                           <input
@@ -991,20 +971,20 @@ export function WorkoutEntryForm({
                               prevWeight !== undefined ? String(prevWeight) : '0'
                             }
                             aria-label={`${ex.name || 'Упражнение'}, рабочий вес (кг)`}
-                            className="w-12 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white placeholder:text-slate-500 outline-none tabular-nums"
+                            className="w-12 bg-transparent text-sm font-semibold text-white placeholder:text-slate-500 outline-none tabular-nums text-center"
                           />
-                          <span className="text-[11px] text-slate-500 select-none">кг</span>
+                          <span className="text-xs text-slate-500 select-none">кг</span>
                         </label>
 
                         <div
-                          className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl border transition-all duration-150 ${
+                          className={`inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border transition-colors duration-150 ${
                             isAutofilled
-                              ? 'bg-blue-500/20 border-blue-400/70 ring-2 ring-blue-400/35'
+                              ? 'bg-blue-500/10 border-blue-500/45'
                               : hasAnyFilled
                               ? showBadge
-                                ? 'bg-emerald-500/15 border-emerald-400/55 focus-within:ring-2 focus-within:ring-emerald-400/45'
-                                : 'bg-blue-500/15 border-blue-400/55 focus-within:ring-2 focus-within:ring-blue-400/45'
-                              : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500/80 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-400'
+                                ? 'bg-emerald-500/10 border-emerald-500/40 focus-within:border-emerald-400/60'
+                                : 'bg-blue-500/10 border-blue-500/40 focus-within:border-blue-400/60'
+                              : 'bg-[#0B0E14] border-white/10 hover:border-white/20 focus-within:border-blue-500/60 focus-within:ring-2 focus-within:ring-blue-500/20'
                           }`}
                           title="Фактический диапазон повторений (от меньшего к большему)"
                         >
@@ -1017,7 +997,7 @@ export function WorkoutEntryForm({
                             }
                             placeholder="-"
                             aria-label={`${ex.name || 'Упражнение'}, минимум повторений`}
-                            className="w-9 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
+                            className="w-9 h-full bg-transparent text-center text-sm font-semibold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
                           />
                           <span className="text-slate-500 font-semibold select-none">–</span>
                           <input
@@ -1029,9 +1009,9 @@ export function WorkoutEntryForm({
                             }
                             placeholder="-"
                             aria-label={`${ex.name || 'Упражнение'}, максимум повторений`}
-                            className="w-9 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
+                            className="w-9 h-full bg-transparent text-center text-sm font-semibold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
                           />
-                          <span className="text-[11px] text-slate-400 select-none">повт.</span>
+                          <span className="text-xs text-slate-400 select-none">повт.</span>
                           {hasAnyFilled && (
                             <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 ml-0.5" />
                           )}
@@ -1044,10 +1024,10 @@ export function WorkoutEntryForm({
                           type="button"
                           onClick={() => applyPreviousToRow(exIdx, prev)}
                           title="Нажмите, чтобы подставить прошлый вес и повторения"
-                          className={`w-full px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center justify-between gap-2 transition text-left group ${
+                          className={`w-full px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 transition text-left group ${
                             isAutofilled
-                              ? 'bg-blue-500/15 border-blue-400/50 text-blue-200'
-                              : 'bg-slate-900/80 hover:bg-blue-500/10 border-slate-700/70 hover:border-blue-400/40 text-slate-400'
+                              ? 'bg-blue-500/10 border-blue-500/35 text-blue-200'
+                              : 'bg-[#0B0E14] hover:bg-[#171C28] border-white/10 hover:border-white/20 text-slate-400'
                           }`}
                         >
                           <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -1078,7 +1058,7 @@ export function WorkoutEntryForm({
                 <button
                   type="button"
                   onClick={() => setIsPickerOpen(true)}
-                  className="xl:col-span-2 w-full h-10 rounded-2xl bg-[#111827] hover:bg-[#151e30] border border-dashed border-white/15 hover:border-blue-400/40 text-xs font-semibold text-slate-300 hover:text-blue-300 inline-flex items-center justify-center gap-2 transition"
+                  className="xl:col-span-2 w-full h-11 rounded-2xl bg-[#12161F] hover:bg-[#171C28] border border-dashed border-white/15 hover:border-white/30 text-xs sm:text-[13px] font-semibold text-slate-300 hover:text-white inline-flex items-center justify-center gap-2 transition"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Добавить упражнение</span>
@@ -1090,8 +1070,8 @@ export function WorkoutEntryForm({
           <button
             type="button"
             onClick={handleSave}
-            className={`lg:hidden w-full h-12 rounded-2xl bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 active:scale-[0.98] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition ${
-              isSavingAnim ? 'scale-[0.98] ring-4 ring-emerald-400/30' : ''
+            className={`lg:hidden w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-semibold text-sm flex items-center justify-center gap-2 transition ${
+              isSavingAnim ? 'scale-[0.98] ring-2 ring-emerald-400/40' : ''
             }`}
           >
             <Save className="w-4 h-4" />
@@ -1102,103 +1082,66 @@ export function WorkoutEntryForm({
           </button>
         </div>
 
-        {/* ─── Right Sidebar (30%): Live Summary & Last Workout ─── */}
-        <aside className="lg:sticky lg:top-20 space-y-4">
+        {/* ─── Right Sidebar (33%): Live Summary & Last Workout ─── */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
           {/* Live Current Workout Summary */}
-          <div className="rounded-2xl bg-[#111827] border border-white/10 p-4 space-y-3.5 shadow-xl shadow-black/25">
-            <div className="flex items-center justify-between">
+          <div className="rounded-2xl bg-[#12161F] border border-white/10 p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-blue-500/15 border border-blue-400/25 flex items-center justify-center">
-                  <Activity className="w-4 h-4 text-blue-400" />
-                </div>
-                <h3 className="text-sm font-bold text-white">Сводка текущей тренировки</h3>
+                <Activity className="w-4 h-4 text-blue-400 shrink-0" />
+                <h3 className="text-sm sm:text-[15px] font-semibold text-white">
+                  Сводка текущей тренировки
+                </h3>
               </div>
-              <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
-                {liveSummary.filledExercises}/{liveSummary.totalTarget}
+              <span className="text-xs font-semibold text-slate-400 tabular-nums">
+                {liveSummary.progressPct}%
               </span>
             </div>
 
-            {/* Progress bar */}
-            <div className="space-y-1.5">
-              <div className="h-2 w-full rounded-full bg-[#0b0f19] border border-white/5 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-blue-500 to-emerald-400 transition-all duration-300"
-                  style={{ width: `${liveSummary.progressPct}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-slate-400">
-                Выполнено упражнений:{' '}
-                <span className="text-slate-200 font-semibold">{liveSummary.progressPct}%</span>
-              </p>
+            {/* Clean progress bar */}
+            <div className="h-1.5 w-full rounded-full bg-[#0B0E14] overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  liveSummary.progressPct === 100 ? 'bg-emerald-500' : 'bg-blue-500'
+                }`}
+                style={{ width: `${liveSummary.progressPct}%` }}
+              />
             </div>
 
-            {/* Real-time stats */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-[#0b0f19] border border-white/10 p-3 space-y-0.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Подходы</span>
-                  <Layers className="w-3.5 h-3.5 text-blue-400" />
-                </div>
-                <p className="text-xl font-bold text-white tabular-nums">
+            {/* Compact 3-column stats without nested frames */}
+            <div className="grid grid-cols-3 divide-x divide-white/10 border-y border-white/10 py-3">
+              <div className="pr-3">
+                <p className="text-[11px] text-slate-400">Упражнения</p>
+                <p className="mt-1 text-lg sm:text-xl font-bold text-white tabular-nums">
+                  {liveSummary.filledExercises}
+                  <span className="text-xs font-medium text-slate-500">
+                    /{liveSummary.totalTarget}
+                  </span>
+                </p>
+              </div>
+
+              <div className="px-3">
+                <p className="text-[11px] text-slate-400">Подходы</p>
+                <p className="mt-1 text-lg sm:text-xl font-bold text-white tabular-nums">
                   {liveSummary.completedSets}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-[#0b0f19] border border-white/10 p-3 space-y-0.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>Тоннаж</span>
-                  <Flame className="w-3.5 h-3.5 text-amber-400" />
-                </div>
-                <p className="text-xl font-bold text-white tabular-nums">
+              <div className="pl-3">
+                <p className="text-[11px] text-slate-400">Тоннаж</p>
+                <p className="mt-1 text-lg sm:text-xl font-bold text-white tabular-nums">
                   {formatNum(liveSummary.totalTonnage)}{' '}
                   <span className="text-xs font-medium text-slate-400">кг</span>
                 </p>
               </div>
             </div>
 
-            {/* Progression hint */}
-            <div className="rounded-xl bg-[#0b0f19] border border-white/10 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Подсказка по прогрессии</span>
-              </div>
-
-              {liveSummary.progressionHints.length > 0 ? (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] text-emerald-300/90">
-                    Пора поднять вес ({liveSummary.progressionHints.length} упр.):
-                  </p>
-                  <div className="flex flex-wrap gap-1">
-                    {liveSummary.progressionHints.slice(0, 4).map((hint) => (
-                      <span
-                        key={hint.name}
-                        className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 font-medium truncate max-w-full"
-                      >
-                        + {hint.name}
-                      </span>
-                    ))}
-                    {liveSummary.progressionHints.length > 4 && (
-                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-slate-400">
-                        +{liveSummary.progressionHints.length - 4}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  {liveSummary.completedSets > 0
-                    ? 'Продолжайте добирать повторения до верхней границы диапазона.'
-                    : 'Введите повторения или нажмите «Вставить» на прошлой записи.'}
-                </p>
-              )}
-            </div>
-
             {/* Desktop Save Button */}
             <button
               type="button"
               onClick={handleSave}
-              className={`hidden lg:flex w-full h-11 rounded-xl bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-500 hover:to-blue-400 active:scale-[0.98] text-white font-semibold text-sm items-center justify-center gap-2 shadow-lg shadow-blue-600/25 transition-all ${
-                isSavingAnim ? 'scale-[0.97] ring-4 ring-emerald-400/35' : ''
+              className={`hidden lg:flex w-full h-11 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.99] text-white font-semibold text-sm items-center justify-center gap-2 transition ${
+                isSavingAnim ? 'scale-[0.98] ring-2 ring-emerald-400/40' : ''
               }`}
             >
               <Save className="w-4 h-4" />
@@ -1210,54 +1153,54 @@ export function WorkoutEntryForm({
           </div>
 
           {/* Last Workout Reference Mini-Card */}
-          <div className="rounded-2xl bg-[#111827] border border-white/10 p-4 space-y-3 shadow-lg shadow-black/20">
+          <div className="rounded-2xl bg-[#12161F] border border-white/10 p-4 sm:p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center">
-                  <History className="w-3.5 h-3.5 text-slate-300" />
-                </div>
-                <h3 className="text-sm font-bold text-white">Последняя тренировка</h3>
+                <History className="w-4 h-4 text-slate-400 shrink-0" />
+                <h3 className="text-sm sm:text-[15px] font-semibold text-white">
+                  Последняя тренировка
+                </h3>
               </div>
               {lastWorkout && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#0b0f19] border border-white/10 text-slate-300 tabular-nums">
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#0B0E14] border border-white/10 text-slate-300 tabular-nums shrink-0">
                   {formatNum(Math.round(entryTonnage(lastWorkout)))} кг
                 </span>
               )}
             </div>
 
             {lastWorkout ? (
-              <div className="space-y-2">
-                <div className="text-xs text-slate-400 capitalize flex items-center justify-between">
+              <div className="space-y-2.5">
+                <div className="text-xs text-slate-400 capitalize flex items-center justify-between gap-2">
                   <span>{formatFullDate(lastWorkout.date)}</span>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-xs text-slate-500 shrink-0 tabular-nums">
                     {lastWorkout.exercises.length} упр.
                   </span>
                 </div>
 
                 {lastWorkout.notes && (
-                  <p className="text-[11px] text-slate-400 italic bg-[#0b0f19] border border-white/5 rounded-lg px-2.5 py-1.5">
-                    📝 {lastWorkout.notes}
+                  <p className="text-xs text-slate-400 italic border-l-2 border-white/15 pl-2.5 py-0.5">
+                    {lastWorkout.notes}
                   </p>
                 )}
 
-                <div className="space-y-1.5 rounded-xl bg-[#0b0f19] border border-white/10 p-3">
+                <div className="divide-y divide-white/5 border-t border-white/10">
                   {lastWorkout.exercises.slice(0, 6).map((ex, i) => (
                     <div
                       key={`${ex.name}-${i}`}
-                      className="flex items-baseline justify-between gap-2 text-[11px] leading-snug"
+                      className="flex items-baseline justify-between gap-3 py-2 text-xs leading-snug"
                     >
-                      <span className="text-slate-300 truncate">{ex.name}</span>
-                      <span className="font-mono text-slate-400 shrink-0 tabular-nums">
+                      <span className="text-slate-200 min-w-0 break-words">{ex.name}</span>
+                      <span className="font-mono text-slate-400 shrink-0 text-right tabular-nums whitespace-nowrap">
                         {formatExerciseSummary(ex)}
                       </span>
                     </div>
                   ))}
-                  {lastWorkout.exercises.length > 6 && (
-                    <p className="text-[10px] text-slate-500 pt-0.5">
-                      + ещё {lastWorkout.exercises.length - 6} упр. в журнале
-                    </p>
-                  )}
                 </div>
+                {lastWorkout.exercises.length > 6 && (
+                  <p className="text-[11px] text-slate-500">
+                    + ещё {lastWorkout.exercises.length - 6} упр. в журнале
+                  </p>
+                )}
               </div>
             ) : (
               <p className="text-xs text-slate-500 leading-relaxed">
