@@ -195,6 +195,7 @@ export function createDraftExercises(
       const minReps = Math.max(1, p.targetRepMin);
       const maxReps = Math.max(minReps, p.targetRepMax);
       return {
+        id: generateId(),
         name: p.name,
         category: normalizeCategory(p.category),
         targetRepMin: minReps,

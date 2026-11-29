@@ -13,7 +13,6 @@ import { JournalView } from './components/JournalView.tsx';
 import { WorkoutEntryForm } from './components/WorkoutEntryForm.tsx';
 import type {
   AppDatabase,
-  ExerciseCategory,
   NavTab,
   ProgramExercise,
   WorkoutDraftState,
@@ -44,9 +43,25 @@ export function App() {
   const [draft, setDraft] = useState<WorkoutDraftState>(() => {
     const saved = loadEntryDraft();
     if (saved) {
+      const programByName = new Map(
+        db.program.map((p) => [p.name.trim().toLowerCase(), p])
+      );
       return {
         ...saved,
         date: saved.date || getTodayISO(),
+        exercises: saved.exercises.map((ex) => {
+          const prog =
+            !ex.isCustom && ex.targetRepMin === undefined
+              ? programByName.get(ex.name.trim().toLowerCase())
+              : undefined;
+          return {
+            ...ex,
+            id: ex.id || generateId(),
+            category: ex.category ?? prog?.category,
+            targetRepMin: ex.targetRepMin ?? prog?.targetRepMin,
+            targetRepMax: ex.targetRepMax ?? prog?.targetRepMax,
+          };
+        }),
       };
     }
     return buildFreshDraft();
@@ -200,107 +215,6 @@ export function App() {
     [db.activeProgramId, db.programs]
   );
 
-  const handleChangeExerciseCategory = useCallback(
-    (exerciseName: string, category: ExerciseCategory) => {
-      const targetKey = exerciseName.trim().toLowerCase();
-      if (!targetKey) return;
-      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
-
-      setDb((prev) => ({
-        ...prev,
-        programs: prev.programs.map((p) =>
-          p.id === currentActiveId
-            ? {
-                ...p,
-                exercises: p.exercises.map((ex) =>
-                  ex.name.trim().toLowerCase() === targetKey ? { ...ex, category } : ex
-                ),
-              }
-            : p
-        ),
-        program: prev.program.map((ex) =>
-          ex.name.trim().toLowerCase() === targetKey ? { ...ex, category } : ex
-        ),
-      }));
-
-      setDraft((prevDraft) => ({
-        ...prevDraft,
-        exercises: prevDraft.exercises.map((ex) =>
-          ex.name.trim().toLowerCase() === targetKey ? { ...ex, category } : ex
-        ),
-      }));
-    },
-    [db.activeProgramId, db.programs]
-  );
-
-  const handleChangeExerciseRange = useCallback(
-    (exerciseName: string, rawMin: number, rawMax: number) => {
-      const targetKey = exerciseName.trim().toLowerCase();
-      if (!targetKey) return;
-      const targetRepMin = Math.max(1, Math.round(rawMin));
-      const targetRepMax = Math.max(targetRepMin, Math.round(rawMax));
-      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
-
-      setDb((prev) => ({
-        ...prev,
-        programs: prev.programs.map((p) =>
-          p.id === currentActiveId
-            ? {
-                ...p,
-                exercises: p.exercises.map((ex) =>
-                  ex.name.trim().toLowerCase() === targetKey
-                    ? { ...ex, targetRepMin, targetRepMax }
-                    : ex
-                ),
-              }
-            : p
-        ),
-        program: prev.program.map((ex) =>
-          ex.name.trim().toLowerCase() === targetKey
-            ? { ...ex, targetRepMin, targetRepMax }
-            : ex
-        ),
-      }));
-
-      setDraft((prevDraft) => ({
-        ...prevDraft,
-        exercises: prevDraft.exercises.map((ex) =>
-          ex.name.trim().toLowerCase() === targetKey
-            ? { ...ex, targetRepMin, targetRepMax }
-            : ex
-        ),
-      }));
-    },
-    [db.activeProgramId, db.programs]
-  );
-
-  const handleChangeExerciseSets = useCallback(
-    (exerciseName: string, rawSets: number) => {
-      const targetKey = exerciseName.trim().toLowerCase();
-      if (!targetKey) return;
-      const targetSets = Math.max(1, Math.min(20, Math.round(rawSets)));
-      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
-
-      setDb((prev) => ({
-        ...prev,
-        programs: prev.programs.map((p) =>
-          p.id === currentActiveId
-            ? {
-                ...p,
-                exercises: p.exercises.map((ex) =>
-                  ex.name.trim().toLowerCase() === targetKey ? { ...ex, targetSets } : ex
-                ),
-              }
-            : p
-        ),
-        program: prev.program.map((ex) =>
-          ex.name.trim().toLowerCase() === targetKey ? { ...ex, targetSets } : ex
-        ),
-      }));
-    },
-    [db.activeProgramId, db.programs]
-  );
-
   const handleResetProgram = useCallback(() => {
     const defaultExercises = DEFAULT_PROGRAM.map((p) => ({ ...p }));
     const defaultName = 'Full-Body (13 упр.)';
@@ -438,9 +352,6 @@ export function App() {
             weightStep={db.settings.weightStep}
             draft={draft}
             onChangeDraft={setDraft}
-            onChangeExerciseCategory={handleChangeExerciseCategory}
-            onChangeExerciseRange={handleChangeExerciseRange}
-            onChangeExerciseSets={handleChangeExerciseSets}
             onSave={handleSaveEntry}
             onNotify={showToast}
           />

@@ -49,9 +49,6 @@ interface WorkoutEntryFormProps {
   weightStep: 1.25 | 2.5;
   draft: WorkoutDraftState;
   onChangeDraft: (updater: (prev: WorkoutDraftState) => WorkoutDraftState) => void;
-  onChangeExerciseCategory: (exerciseName: string, category: ExerciseCategory) => void;
-  onChangeExerciseRange: (exerciseName: string, minReps: number, maxReps: number) => void;
-  onChangeExerciseSets: (exerciseName: string, targetSets: number) => void;
   onSave: (entry: WorkoutEntry) => void;
   onNotify: (message: string) => void;
 }
@@ -218,20 +215,39 @@ function parseDraftSets(sets: Array<{ weight: string; reps: string }>): SetEntry
   return result;
 }
 
+function buildProgressionTarget(ex: DraftExercise): ProgramExercise | undefined {
+  const name = ex.name.trim();
+  if (
+    !name ||
+    ex.targetRepMin === undefined ||
+    ex.targetRepMax === undefined ||
+    ex.sets.length === 0
+  ) {
+    return undefined;
+  }
+  const targetRepMin = Math.max(1, ex.targetRepMin);
+  const targetRepMax = Math.max(targetRepMin, ex.targetRepMax);
+  return {
+    name,
+    category: ex.category,
+    targetSets: ex.sets.length,
+    targetRepMin,
+    targetRepMax,
+  };
+}
+
 export function WorkoutEntryForm({
   program,
   entries,
   weightStep,
   draft,
   onChangeDraft,
-  onChangeExerciseCategory,
-  onChangeExerciseRange,
-  onChangeExerciseSets,
   onSave,
   onNotify,
 }: WorkoutEntryFormProps) {
   const [isSavingAnim, setIsSavingAnim] = useState(false);
   const [autofilledExIdx, setAutofilledExIdx] = useState<number | null>(null);
+  const [editingNameKey, setEditingNameKey] = useState<string | null>(null);
   const autofillTimerRef = useRef<number | null>(null);
 
   const programMap = useMemo(() => {
@@ -245,11 +261,19 @@ export function WorkoutEntryForm({
   const previousMap = useMemo(() => {
     const map = new Map<string, SetEntry[]>();
     for (const p of program) {
+      const key = p.name.trim().toLowerCase();
+      if (!key || map.has(key)) continue;
       const prev = findPreviousPerformance(entries, p.name);
-      if (prev) map.set(p.name.toLowerCase(), prev);
+      if (prev) map.set(key, prev);
+    }
+    for (const ex of draft.exercises) {
+      const key = ex.name.trim().toLowerCase();
+      if (!key || map.has(key)) continue;
+      const prev = findPreviousPerformance(entries, ex.name);
+      if (prev) map.set(key, prev);
     }
     return map;
-  }, [entries, program]);
+  }, [entries, program, draft.exercises]);
 
   const lastWorkout = useMemo(() => {
     if (entries.length === 0) return null;
@@ -308,11 +332,11 @@ export function WorkoutEntryForm({
           }
         }
 
-        if (name && !ex.isCustom) {
-          const prog = programMap.get(name.toLowerCase());
+        if (name) {
+          const progTarget = buildProgressionTarget(ex);
           const prev = previousMap.get(name.toLowerCase());
-          const dp = checkDoubleProgression(currentSets, prog);
-          const dpPrev = prev ? checkDoubleProgression(prev, prog) : null;
+          const dp = checkDoubleProgression(currentSets, progTarget);
+          const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
           const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
           const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
           const alreadyRaised = prev !== undefined && currentSets.length > 0 && currMaxW > prevMaxW;
@@ -358,15 +382,12 @@ export function WorkoutEntryForm({
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
-        i === exIdx ? { ...ex, name, isCustom: true } : ex
+        i === exIdx ? { ...ex, name } : ex
       ),
     }));
   };
 
   const addSet = (exIdx: number) => {
-    const targetEx = draft.exercises[exIdx];
-    const nextCount = (targetEx?.sets.length ?? 0) + 1;
-    const isProg = Boolean(targetEx && !targetEx.isCustom && programMap.has(targetEx.name.trim().toLowerCase()));
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -384,15 +405,9 @@ export function WorkoutEntryForm({
           : ex
       ),
     }));
-    if (isProg && targetEx) {
-      onChangeExerciseSets(targetEx.name, nextCount);
-    }
   };
 
   const removeSet = (exIdx: number, setIdx: number) => {
-    const targetEx = draft.exercises[exIdx];
-    const nextCount = Math.max(1, (targetEx?.sets.length ?? 1) - 1);
-    const isProg = Boolean(targetEx && !targetEx.isCustom && programMap.has(targetEx.name.trim().toLowerCase()));
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -401,20 +416,18 @@ export function WorkoutEntryForm({
           : ex
       ),
     }));
-    if (isProg && targetEx && targetEx.sets.length > 1) {
-      onChangeExerciseSets(targetEx.name, nextCount);
-    }
   };
 
   const handleSetsCountChange = (
     exIdx: number,
     exerciseName: string,
-    targetCount: number,
-    isProgramExercise: boolean
+    targetCount: number
   ) => {
     const desired = Math.min(20, Math.max(1, targetCount));
     const currentSets = draft.exercises[exIdx]?.sets ?? [];
-    const prevPerf = isProgramExercise ? previousMap.get(exerciseName.trim().toLowerCase()) : undefined;
+    const prevPerf = exerciseName.trim()
+      ? previousMap.get(exerciseName.trim().toLowerCase())
+      : undefined;
     const nextSets = [...currentSets];
 
     if (desired > nextSets.length) {
@@ -441,18 +454,16 @@ export function WorkoutEntryForm({
       ...prev,
       exercises: prev.exercises.map((ex, i) => (i === exIdx ? { ...ex, sets: nextSets } : ex)),
     }));
-
-    if (isProgramExercise && exerciseName.trim()) {
-      onChangeExerciseSets(exerciseName, nextSets.length);
-    }
   };
 
   const addCustomExercise = () => {
+    const newId = generateId();
     onChangeDraft((prev) => ({
       ...prev,
       exercises: [
         ...prev.exercises,
         {
+          id: newId,
           name: '',
           isCustom: true,
           category: 'Другое',
@@ -466,55 +477,49 @@ export function WorkoutEntryForm({
 
   const handleRangeChange = (
     exIdx: number,
-    exerciseName: string,
     nextMin: number | undefined,
-    nextMax: number | undefined,
-    isProgramExercise: boolean
+    nextMax: number | undefined
   ) => {
-    if (isProgramExercise && exerciseName.trim()) {
-      const cleanMin = Math.max(1, nextMin ?? 1);
-      const cleanMax = Math.max(cleanMin, nextMax ?? cleanMin);
-      onChangeExerciseRange(exerciseName, cleanMin, cleanMax);
-    } else {
-      const cleanMin = nextMin !== undefined ? Math.max(1, nextMin) : undefined;
-      const cleanMax =
-        nextMax !== undefined
-          ? cleanMin !== undefined
-            ? Math.max(cleanMin, nextMax)
-            : Math.max(1, nextMax)
-          : undefined;
-      onChangeDraft((prev) => ({
-        ...prev,
-        exercises: prev.exercises.map((ex, i) =>
-          i === exIdx ? { ...ex, targetRepMin: cleanMin, targetRepMax: cleanMax } : ex
-        ),
-      }));
-    }
+    const cleanMin = nextMin !== undefined ? Math.max(1, nextMin) : undefined;
+    const cleanMax =
+      nextMax !== undefined
+        ? cleanMin !== undefined
+          ? Math.max(cleanMin, nextMax)
+          : Math.max(1, nextMax)
+        : undefined;
+    onChangeDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx ? { ...ex, targetRepMin: cleanMin, targetRepMax: cleanMax } : ex
+      ),
+    }));
   };
 
   const handleCategoryChange = (
     exIdx: number,
-    exerciseName: string,
-    nextCategory: ExerciseCategory,
-    isProgramExercise: boolean
+    nextCategory: ExerciseCategory
   ) => {
-    if (isProgramExercise && exerciseName.trim()) {
-      onChangeExerciseCategory(exerciseName, nextCategory);
-    } else {
-      onChangeDraft((prev) => ({
-        ...prev,
-        exercises: prev.exercises.map((ex, i) =>
-          i === exIdx ? { ...ex, category: nextCategory } : ex
-        ),
-      }));
-    }
+    onChangeDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx ? { ...ex, category: nextCategory } : ex
+      ),
+    }));
   };
 
-  const removeCustomExercise = (exIdx: number) => {
+  const removeExercise = (exIdx: number) => {
+    const removed = draft.exercises[exIdx];
+    const removedKey = removed?.id ?? String(exIdx);
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.filter((_, i) => i !== exIdx),
     }));
+    setAutofilledExIdx((prev) => {
+      if (prev === null) return null;
+      if (prev === exIdx) return null;
+      return prev > exIdx ? prev - 1 : prev;
+    });
+    setEditingNameKey((prev) => (prev === removedKey ? null : prev));
   };
 
   const applyPreviousToRow = (exIdx: number, prevSets: SetEntry[]) => {
@@ -632,52 +637,39 @@ export function WorkoutEntryForm({
       onNotify('Нет распознанных упражнений для переноса.');
       return;
     }
-    const parsedByName = new Map<string, SetEntry[]>();
-    const extras: ExerciseEntry[] = [];
-    for (const ex of parsedTextPreview.exercises) {
-      const key = ex.name.toLowerCase();
-      if (programMap.has(key)) {
-        parsedByName.set(key, ex.sets);
-      } else {
-        extras.push({ name: ex.name, sets: ex.sets });
-      }
-    }
 
     onChangeDraft((prev) => {
-      const baseRows: DraftExercise[] = program.map((p) => {
-        const matched = parsedByName.get(p.name.toLowerCase());
-        if (matched) {
-          return {
-            name: p.name,
-            category: p.category,
-            targetRepMin: p.targetRepMin,
-            targetRepMax: p.targetRepMax,
-            sets: matched.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
-          };
-        }
-        const existing = prev.exercises.find((e) => e.name.toLowerCase() === p.name.toLowerCase());
-        if (existing) return existing;
-        const prevPerf = previousMap.get(p.name.toLowerCase());
+      const parsedByName = new Map<string, ExerciseEntry>();
+      for (const ex of parsedTextPreview.exercises) {
+        parsedByName.set(ex.name.trim().toLowerCase(), { name: ex.name, sets: ex.sets });
+      }
+
+      const matchedKeys = new Set<string>();
+      const updatedExisting: DraftExercise[] = prev.exercises.map((ex) => {
+        const key = ex.name.trim().toLowerCase();
+        const parsed = key ? parsedByName.get(key) : undefined;
+        if (!parsed) return ex;
+        matchedKeys.add(key);
         return {
-          name: p.name,
-          category: p.category,
-          targetRepMin: p.targetRepMin,
-          targetRepMax: p.targetRepMax,
-          sets: Array.from({ length: p.targetSets }, (_, i) => {
-            const ps = prevPerf?.[i] ?? prevPerf?.[prevPerf.length - 1];
-            return { weight: ps ? String(ps.weight) : '', reps: '' };
-          }),
+          ...ex,
+          sets: parsed.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
         };
       });
 
-      for (const extra of extras) {
-        baseRows.push({
-          name: extra.name,
-          isCustom: true,
-          category: 'Другое',
-          targetRepMin: undefined,
-          targetRepMax: undefined,
-          sets: extra.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
+      const appendedRows: DraftExercise[] = [];
+      for (const ex of parsedTextPreview.exercises) {
+        const key = ex.name.trim().toLowerCase();
+        if (matchedKeys.has(key)) continue;
+        matchedKeys.add(key);
+        const prog = programMap.get(key);
+        appendedRows.push({
+          id: generateId(),
+          name: prog?.name ?? ex.name,
+          isCustom: !prog,
+          category: prog?.category ?? 'Другое',
+          targetRepMin: prog?.targetRepMin,
+          targetRepMax: prog?.targetRepMax,
+          sets: ex.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
         });
       }
 
@@ -685,7 +677,7 @@ export function WorkoutEntryForm({
         ...prev,
         notes: prev.notes || parsedTextPreview.detectedNotes || '',
         textMode: false,
-        exercises: baseRows,
+        exercises: [...updatedExisting, ...appendedRows],
       };
     });
     onNotify(`Перенесено в таблицу: ${parsedTextPreview.exercises.length} упр.`);
@@ -992,14 +984,16 @@ export function WorkoutEntryForm({
                 </div>
               ) : (
                 draft.exercises.map((ex, exIdx) => {
-                  const prog = ex.isCustom ? undefined : programMap.get(ex.name.trim().toLowerCase());
-                  const prev = ex.isCustom ? null : (previousMap.get(ex.name.trim().toLowerCase()) ?? null);
-                  const isProgramExercise = Boolean(prog);
-                  const currentCategory: ExerciseCategory =
-                    prog?.category ?? ex.category ?? 'Другое';
+                  const rowKey = ex.id ?? String(exIdx);
+                  const trimmedName = ex.name.trim();
+                  const progTarget = buildProgressionTarget(ex);
+                  const prev = trimmedName
+                    ? (previousMap.get(trimmedName.toLowerCase()) ?? null)
+                    : null;
+                  const currentCategory: ExerciseCategory = ex.category ?? 'Другое';
                   const accent = getCategoryStyle(currentCategory);
-                  const repMin = prog?.targetRepMin ?? ex.targetRepMin;
-                  const repMax = prog?.targetRepMax ?? ex.targetRepMax;
+                  const repMin = ex.targetRepMin;
+                  const repMax = ex.targetRepMax;
                   const repsPlaceholder =
                     repMin !== undefined && repMax !== undefined
                       ? repMin === repMax
@@ -1012,8 +1006,8 @@ export function WorkoutEntryForm({
                       : 'повт';
 
                   const currentSets = parseDraftSets(ex.sets);
-                  const dp = checkDoubleProgression(currentSets, prog);
-                  const dpPrev = prev ? checkDoubleProgression(prev, prog) : null;
+                  const dp = checkDoubleProgression(currentSets, progTarget);
+                  const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
 
                   const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
                   const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
@@ -1028,10 +1022,11 @@ export function WorkoutEntryForm({
 
                   const hasAnyFilled = currentSets.length > 0;
                   const isAutofilled = autofilledExIdx === exIdx;
+                  const isEditingName = Boolean(ex.isCustom) || editingNameKey === rowKey;
 
                   return (
                     <div
-                      key={`${exIdx}-${isProgramExercise ? ex.name : 'custom'}`}
+                      key={rowKey}
                       className={`rounded-2xl border border-l-4 ${accent.borderLeft} p-3.5 flex flex-col justify-between gap-2.5 transition-all duration-200 ${
                         isAutofilled ? 'animate-autofill' : ''
                       } ${
@@ -1044,24 +1039,37 @@ export function WorkoutEntryForm({
                     >
                       {/* Top: Title + Category/Target pills */}
                       <div className="space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex justify-between items-start gap-2">
                           <div className="flex items-start gap-1.5 min-w-0 flex-1">
                             <span className="mt-0.5 text-[11px] font-mono font-semibold text-slate-500 select-none shrink-0">
                               {String(exIdx + 1).padStart(2, '0')}
                             </span>
 
-                            {isProgramExercise ? (
-                              <h3 className="text-[15px] font-semibold text-white leading-snug tracking-tight">
-                                {ex.name}
-                              </h3>
-                            ) : (
+                            {isEditingName ? (
                               <input
                                 type="text"
                                 value={ex.name}
+                                autoFocus={editingNameKey === rowKey}
                                 onChange={(e) => updateExerciseName(exIdx, e.target.value)}
+                                onBlur={() => {
+                                  if (editingNameKey === rowKey) setEditingNameKey(null);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === 'Escape') {
+                                    e.currentTarget.blur();
+                                  }
+                                }}
                                 placeholder="Название упражнения..."
                                 className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs font-semibold text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
                               />
+                            ) : (
+                              <h3
+                                onClick={() => setEditingNameKey(rowKey)}
+                                title="Нажмите, чтобы переименовать в этой тренировке"
+                                className="text-[15px] font-semibold text-white leading-snug tracking-tight break-words min-w-0 cursor-text hover:text-blue-200 transition"
+                              >
+                                {ex.name}
+                              </h3>
                             )}
                           </div>
 
@@ -1079,10 +1087,10 @@ export function WorkoutEntryForm({
                             )}
                             <button
                               type="button"
-                              onClick={() => removeCustomExercise(exIdx)}
+                              onClick={() => removeExercise(exIdx)}
                               title="Удалить упражнение"
                               aria-label={`Удалить упражнение ${ex.name || exIdx + 1}`}
-                              className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
+                              className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center shrink-0 transition"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1103,9 +1111,7 @@ export function WorkoutEntryForm({
                               onChange={(e) =>
                                 handleCategoryChange(
                                   exIdx,
-                                  ex.name,
-                                  e.target.value as ExerciseCategory,
-                                  isProgramExercise
+                                  e.target.value as ExerciseCategory
                                 )
                               }
                               aria-label={`Категория для ${ex.name || 'упражнения'}`}
@@ -1127,23 +1133,12 @@ export function WorkoutEntryForm({
                             minReps={repMin}
                             maxReps={repMax}
                             exerciseName={ex.name}
-                            allowEmptyRange={!isProgramExercise}
+                            allowEmptyRange={true}
                             onChangeSetsCount={(nextSets) =>
-                              handleSetsCountChange(
-                                exIdx,
-                                ex.name,
-                                nextSets,
-                                isProgramExercise
-                              )
+                              handleSetsCountChange(exIdx, ex.name, nextSets)
                             }
                             onChangeRange={(nextMin, nextMax) =>
-                              handleRangeChange(
-                                exIdx,
-                                ex.name,
-                                nextMin,
-                                nextMax,
-                                isProgramExercise
-                              )
+                              handleRangeChange(exIdx, nextMin, nextMax)
                             }
                           />
                         </div>

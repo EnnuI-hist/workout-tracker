@@ -47,6 +47,7 @@ export interface DraftSet {
 }
 
 export interface DraftExercise {
+  id?: string;
   name: string;
   isCustom?: boolean;
   category?: ExerciseCategory;
