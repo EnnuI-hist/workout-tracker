@@ -492,7 +492,6 @@ export function App() {
         onRenameProgram={handleRenameProgram}
         onDeleteProgram={handleDeleteProgram}
         onUpdateProgramExercises={handleUpdateProgramExercises}
-        onCreateCatalogExercise={handleAddCatalogExercise}
         onResetProgram={handleResetProgram}
         onClearEntries={handleClearEntries}
         onChangeWeightStep={handleChangeWeightStep}

@@ -18,14 +18,12 @@ import {
 import { useRef, useState } from 'react';
 import type {
   AppDatabase,
-  CatalogExercise,
   ExerciseCategory,
   ProgramExercise,
   WorkoutProgram,
 } from '../types/workout.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle, normalizeCategory } from '../utils/categories.ts';
 import { exportJson, parseImportedJson } from '../utils/storage.ts';
-import { ExercisePickerModal } from './ExercisePickerModal.tsx';
 
 interface DataModalProps {
   isOpen: boolean;
@@ -37,7 +35,6 @@ interface DataModalProps {
   onRenameProgram: (programId: string, name: string) => void;
   onDeleteProgram: (programId: string) => void;
   onUpdateProgramExercises: (programId: string, nextExercises: ProgramExercise[]) => void;
-  onCreateCatalogExercise: (exercise: CatalogExercise) => void;
   onResetProgram: () => string;
   onClearEntries: () => void;
   onChangeWeightStep: (step: 1.25 | 2.5) => void;
@@ -127,6 +124,128 @@ function CategorySelect({
   );
 }
 
+function ProgramManualAddForm({
+  onAdd,
+  onError,
+  hasExercises,
+  onClear,
+}: {
+  onAdd: (exercise: ProgramExercise) => void;
+  onError: (msg: string) => void;
+  hasExercises: boolean;
+  onClear: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [category, setCategory] = useState<ExerciseCategory>('Спина');
+  const [sets, setSets] = useState('3');
+  const [minReps, setMinReps] = useState('6');
+  const [maxReps, setMaxReps] = useState('12');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      onError('Введите название упражнения для добавления в программу.');
+      return;
+    }
+
+    const targetSets = Math.max(1, Math.min(20, parseInt(sets, 10) || 3));
+    const targetRepMin = Math.max(1, Math.min(200, parseInt(minReps, 10) || 6));
+    const parsedMax = parseInt(maxReps, 10);
+    const targetRepMax = Math.max(
+      targetRepMin,
+      Math.min(200, Number.isNaN(parsedMax) ? Math.max(targetRepMin, 12) : parsedMax)
+    );
+
+    onAdd({
+      name: trimmed,
+      category,
+      targetSets,
+      targetRepMin,
+      targetRepMax,
+    });
+    setName('');
+  };
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-xl bg-[#161b26] border border-white/10 p-2.5 space-y-2"
+    >
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+        <input
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Название упражнения..."
+          className="flex-1 min-w-[150px] h-8 px-2.5 rounded-lg bg-[#0b0f19] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-400 transition"
+        />
+        <CategorySelect
+          value={category}
+          onChange={setCategory}
+          ariaLabel="Категория нового упражнения"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1 text-[11px] text-slate-400">
+          <span className="text-[10px] text-slate-500 pr-0.5">Цель:</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={sets}
+            onChange={(e) => setSets(e.target.value.replace(/\D/g, ''))}
+            title="Количество подходов"
+            aria-label="Количество подходов"
+            className="w-8 h-7 px-1 rounded-lg bg-[#0b0f19] border border-white/10 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+          />
+          <span>×</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={minReps}
+            onChange={(e) => setMinReps(e.target.value.replace(/\D/g, ''))}
+            title="Минимум повторений"
+            aria-label="Минимум повторений"
+            className="w-9 h-7 px-1 rounded-lg bg-[#0b0f19] border border-white/10 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+          />
+          <span>–</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={maxReps}
+            onChange={(e) => setMaxReps(e.target.value.replace(/\D/g, ''))}
+            title="Максимум повторений"
+            aria-label="Максимум повторений"
+            className="w-9 h-7 px-1 rounded-lg bg-[#0b0f19] border border-white/10 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+          />
+          <span className="pl-0.5">повт.</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 ml-auto">
+          {hasExercises && (
+            <button
+              type="button"
+              onClick={onClear}
+              className="h-8 px-2.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold inline-flex items-center gap-1 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Очистить</span>
+            </button>
+          )}
+          <button
+            type="submit"
+            className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-sm shadow-blue-600/25 transition"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Добавить</span>
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 export function DataModal({
   isOpen,
   onClose,
@@ -137,7 +256,6 @@ export function DataModal({
   onRenameProgram,
   onDeleteProgram,
   onUpdateProgramExercises,
-  onCreateCatalogExercise,
   onResetProgram,
   onClearEntries,
   onChangeWeightStep,
@@ -153,14 +271,11 @@ export function DataModal({
     db.activeProgramId ? new Set([db.activeProgramId]) : new Set()
   );
   const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [pickerProgramId, setPickerProgramId] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const activeProgram =
     db.programs.find((p) => p.id === db.activeProgramId) ?? db.programs[0] ?? null;
-  const pickerProgram: WorkoutProgram | null =
-    pickerProgramId ? db.programs.find((p) => p.id === pickerProgramId) ?? null : null;
 
   const toggleExpanded = (id: string) => {
     setExpandedIds((prev) => {
@@ -239,21 +354,8 @@ export function DataModal({
     onUpdateProgramExercises(prog.id, []);
   };
 
-  const handleAddFromCatalogToProgram = (selected: CatalogExercise[]) => {
-    if (!pickerProgram || selected.length === 0) return;
-    const additions: ProgramExercise[] = selected.map((item) => ({
-      name: item.name,
-      category: item.category,
-      targetSets: item.targetSets,
-      targetRepMin: item.targetRepMin,
-      targetRepMax: item.targetRepMax,
-    }));
-    onUpdateProgramExercises(pickerProgram.id, [...pickerProgram.exercises, ...additions]);
-    setExpandedIds((prev) => new Set(prev).add(pickerProgram.id));
-    setStatusMessage({
-      type: 'success',
-      text: `В «${pickerProgram.name}» добавлено: ${additions.length} упр.`,
-    });
+  const addManualExerciseToProgram = (prog: WorkoutProgram, exercise: ProgramExercise) => {
+    onUpdateProgramExercises(prog.id, [...prog.exercises, exercise]);
   };
 
   return (
@@ -498,7 +600,7 @@ export function DataModal({
                             <div className="space-y-1.5">
                               {prog.exercises.map((p, idx) => (
                                 <div
-                                  key={`${prog.id}-${idx}-${p.name}`}
+                                  key={`${prog.id}-${idx}`}
                                   className="rounded-xl bg-[#161b26] border border-white/10 p-2.5 space-y-2"
                                 >
                                   {/* Row 1: Order + Name + Reorder/Delete */}
@@ -599,27 +701,13 @@ export function DataModal({
                             </div>
                           )}
 
-                          {/* Add from Catalog + Clear */}
-                          <div className="flex flex-wrap gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => setPickerProgramId(prog.id)}
-                              className="flex-1 h-9 px-3 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/35 text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>Добавить упражнение в программу</span>
-                            </button>
-                            {prog.exercises.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => clearProgramExercises(prog)}
-                                className="h-9 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Очистить</span>
-                              </button>
-                            )}
-                          </div>
+                          {/* Manual Add Form */}
+                          <ProgramManualAddForm
+                            onAdd={(exercise) => addManualExerciseToProgram(prog, exercise)}
+                            onError={(text) => setStatusMessage({ type: 'error', text })}
+                            hasExercises={prog.exercises.length > 0}
+                            onClear={() => clearProgramExercises(prog)}
+                          />
                         </div>
                       )}
                     </div>
@@ -749,26 +837,6 @@ export function DataModal({
           </div>
         </div>
       </div>
-
-      {/* Picker Modal for Adding Catalog Exercises to Selected Program */}
-      <ExercisePickerModal
-        isOpen={Boolean(pickerProgram)}
-        onClose={() => setPickerProgramId(null)}
-        catalogExercises={db.exercises}
-        existingExerciseNames={pickerProgram ? pickerProgram.exercises.map((e) => e.name) : []}
-        onAddSelected={handleAddFromCatalogToProgram}
-        onCreateCatalogExercise={onCreateCatalogExercise}
-        onNotify={(msg) => setStatusMessage({ type: 'success', text: msg })}
-        title={
-          pickerProgram
-            ? `Добавить в «${pickerProgram.name || 'программу'}»`
-            : 'Добавить в программу'
-        }
-        subtitle="Выберите упражнения из общей базы и задайте подходы и повторения"
-        confirmLabel="Добавить в программу"
-        alreadyAddedLabel="уже в программе"
-        allowTargetCustomization={true}
-      />
     </div>
   );
 }
