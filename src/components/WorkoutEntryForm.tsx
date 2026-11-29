@@ -1,14 +1,10 @@
 import {
   Activity,
-  AlertCircle,
-  AlignLeft,
-  ArrowRightLeft,
   Check,
   ChevronDown,
   Clock,
   Dumbbell,
   Eraser,
-  FileText,
   Flame,
   History,
   Layers,
@@ -46,7 +42,6 @@ import {
   sortEntriesNewestFirst,
 } from '../utils/calculations.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle } from '../utils/categories.ts';
-import { matchToProgramName, parseWorkoutTextDetailed } from '../utils/textParser.ts';
 import { ExercisePickerModal } from './ExercisePickerModal.tsx';
 
 interface WorkoutEntryFormProps {
@@ -263,14 +258,6 @@ export function WorkoutEntryForm({
   const [isPickerOpen, setIsPickerOpen] = useState(false);
   const autofillTimerRef = useRef<number | null>(null);
 
-  const programMap = useMemo(() => {
-    const map = new Map<string, ProgramExercise>();
-    for (const p of program) map.set(p.name.toLowerCase(), p);
-    return map;
-  }, [program]);
-
-  const programNames = useMemo(() => program.map((p) => p.name), [program]);
-
   const previousMap = useMemo(() => {
     const map = new Map<string, SetEntry[]>();
     for (const p of program) {
@@ -295,27 +282,7 @@ export function WorkoutEntryForm({
 
   const lastBodyWeight = useMemo(() => findLastBodyWeight(entries), [entries]);
 
-  const parsedTextPreview = useMemo(() => {
-    if (!draft.textMode || !draft.rawText.trim()) {
-      return {
-        exercises: [] as Array<ExerciseEntry & { matchedFrom?: string }>,
-        unparsedLines: [] as string[],
-        detectedNotes: undefined as string | undefined,
-      };
-    }
-    const res = parseWorkoutTextDetailed(draft.rawText);
-    const mapped = res.exercises.map((ex) => {
-      const matched = matchToProgramName(ex.name, programNames);
-      return {
-        name: matched ?? ex.name,
-        sets: ex.sets,
-        matchedFrom: matched && matched.toLowerCase() !== ex.name.trim().toLowerCase() ? ex.name : undefined,
-      };
-    });
-    return { exercises: mapped, unparsedLines: res.unparsedLines, detectedNotes: res.detectedNotes };
-  }, [draft.textMode, draft.rawText, programNames]);
-
-  /* ─── Live summary metrics (real-time for both modes) ─── */
+  /* ─── Live summary metrics ─── */
 
   const liveSummary = useMemo(() => {
     let completedSets = 0;
@@ -323,51 +290,35 @@ export function WorkoutEntryForm({
     let filledExercises = 0;
     const progressionHints: Array<{ name: string; source: 'current' | 'previous' }> = [];
 
-    if (draft.textMode) {
-      filledExercises = parsedTextPreview.exercises.length;
-      for (const ex of parsedTextPreview.exercises) {
-        completedSets += ex.sets.length;
-        for (const s of ex.sets) {
+    for (const ex of draft.exercises) {
+      const name = ex.name.trim();
+      const currentSets = parseDraftSets(ex.sets);
+      if (name && currentSets.length > 0) {
+        filledExercises++;
+        completedSets += currentSets.length;
+        for (const s of currentSets) {
           totalTonnage += s.weight * s.reps;
         }
-        const prog = programMap.get(ex.name.trim().toLowerCase());
-        if (checkDoubleProgression(ex.sets, prog).shouldIncrease) {
-          progressionHints.push({ name: ex.name, source: 'current' });
-        }
       }
-    } else {
-      for (const ex of draft.exercises) {
-        const name = ex.name.trim();
-        const currentSets = parseDraftSets(ex.sets);
-        if (name && currentSets.length > 0) {
-          filledExercises++;
-          completedSets += currentSets.length;
-          for (const s of currentSets) {
-            totalTonnage += s.weight * s.reps;
-          }
-        }
 
-        if (name) {
-          const progTarget = buildProgressionTarget(ex);
-          const prev = previousMap.get(name.toLowerCase());
-          const dp = checkDoubleProgression(currentSets, progTarget);
-          const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
-          const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
-          const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
-          const alreadyRaised = prev !== undefined && currentSets.length > 0 && currMaxW > prevMaxW;
+      if (name) {
+        const progTarget = buildProgressionTarget(ex);
+        const prev = previousMap.get(name.toLowerCase());
+        const dp = checkDoubleProgression(currentSets, progTarget);
+        const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
+        const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
+        const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
+        const alreadyRaised = prev !== undefined && currentSets.length > 0 && currMaxW > prevMaxW;
 
-          if (dp.shouldIncrease) {
-            progressionHints.push({ name, source: 'current' });
-          } else if (dpPrev?.shouldIncrease && !alreadyRaised) {
-            progressionHints.push({ name, source: 'previous' });
-          }
+        if (dp.shouldIncrease) {
+          progressionHints.push({ name, source: 'current' });
+        } else if (dpPrev?.shouldIncrease && !alreadyRaised) {
+          progressionHints.push({ name, source: 'previous' });
         }
       }
     }
 
-    const totalTarget = draft.textMode
-      ? Math.max(program.length, filledExercises)
-      : draft.exercises.length;
+    const totalTarget = draft.exercises.length;
     const progressPct = totalTarget > 0 ? Math.min(100, Math.round((filledExercises / totalTarget) * 100)) : 0;
 
     return {
@@ -378,7 +329,7 @@ export function WorkoutEntryForm({
       totalTonnage: Math.round(totalTonnage),
       progressionHints,
     };
-  }, [draft.textMode, draft.exercises, parsedTextPreview.exercises, program.length, programMap, previousMap]);
+  }, [draft.exercises, previousMap]);
 
   /* ─── Handlers ─── */
 
@@ -618,108 +569,14 @@ export function WorkoutEntryForm({
     onNotify(`Загружено из программы: ${program.length} упр.`);
   };
 
-  const handleInsertTextTemplate = () => {
-    const lines = program.map((p) => {
-      const prev = previousMap.get(p.name.toLowerCase());
-      if (prev && prev.length > 0) {
-        const weightsHint = prev.map((s) => `${s.weight}x`).join(', ');
-        return `${p.name}: ${weightsHint}`;
-      }
-      return `${p.name}: `;
-    });
-    onChangeDraft((prev) => ({
-      ...prev,
-      rawText: lines.join('\n'),
-    }));
-  };
-
-  const handleCopyTableToText = () => {
-    const lines: string[] = [];
-    for (const ex of draft.exercises) {
-      const parsed = parseDraftSets(ex.sets);
-      if (ex.name.trim() && parsed.length > 0) {
-        lines.push(`${ex.name.trim()}: ${formatSetsCompact(parsed)}`);
-      }
-    }
-    if (lines.length === 0) {
-      handleInsertTextTemplate();
-      return;
-    }
-    onChangeDraft((prev) => ({
-      ...prev,
-      rawText: lines.join('\n'),
-    }));
-    onNotify('Заполненные строки перенесены в текст.');
-  };
-
-  const handleApplyTextToTable = () => {
-    if (parsedTextPreview.exercises.length === 0) {
-      onNotify('Нет распознанных упражнений для переноса.');
-      return;
-    }
-
-    onChangeDraft((prev) => {
-      const parsedByName = new Map<string, ExerciseEntry>();
-      for (const ex of parsedTextPreview.exercises) {
-        parsedByName.set(ex.name.trim().toLowerCase(), { name: ex.name, sets: ex.sets });
-      }
-
-      const matchedKeys = new Set<string>();
-      const updatedExisting: DraftExercise[] = prev.exercises.map((ex) => {
-        const key = ex.name.trim().toLowerCase();
-        const parsed = key ? parsedByName.get(key) : undefined;
-        if (!parsed) return ex;
-        matchedKeys.add(key);
-        return {
-          ...ex,
-          sets: parsed.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
-        };
-      });
-
-      const appendedRows: DraftExercise[] = [];
-      for (const ex of parsedTextPreview.exercises) {
-        const key = ex.name.trim().toLowerCase();
-        if (matchedKeys.has(key)) continue;
-        matchedKeys.add(key);
-        const prog = programMap.get(key);
-        appendedRows.push({
-          id: generateId(),
-          name: prog?.name ?? ex.name,
-          isCustom: !prog,
-          category: prog?.category ?? 'Другое',
-          targetRepMin: prog?.targetRepMin,
-          targetRepMax: prog?.targetRepMax,
-          sets: ex.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
-        });
-      }
-
-      return {
-        ...prev,
-        notes: prev.notes || parsedTextPreview.detectedNotes || '',
-        textMode: false,
-        exercises: [...updatedExisting, ...appendedRows],
-      };
-    });
-    onNotify(`Перенесено в таблицу: ${parsedTextPreview.exercises.length} упр.`);
-  };
-
   const handleSave = () => {
-    let exercises: ExerciseEntry[];
-    let finalNotes = draft.notes.trim();
-
-    if (draft.textMode) {
-      exercises = parsedTextPreview.exercises.map(({ name, sets }) => ({ name, sets }));
-      if (!finalNotes && parsedTextPreview.detectedNotes) {
-        finalNotes = parsedTextPreview.detectedNotes;
-      }
-    } else {
-      exercises = draft.exercises
-        .map((ex) => ({
-          name: ex.name.trim(),
-          sets: parseDraftSets(ex.sets),
-        }))
-        .filter((ex) => ex.name.length > 0 && ex.sets.length > 0);
-    }
+    const finalNotes = draft.notes.trim();
+    const exercises: ExerciseEntry[] = draft.exercises
+      .map((ex) => ({
+        name: ex.name.trim(),
+        sets: parseDraftSets(ex.sets),
+      }))
+      .filter((ex) => ex.name.length > 0 && ex.sets.length > 0);
 
     if (exercises.length === 0) {
       onNotify('Введите хотя бы одно упражнение с количеством повторений.');
@@ -845,39 +702,12 @@ export function WorkoutEntryForm({
             />
             <span className="text-[11px] text-slate-500 select-none">мин</span>
           </label>
-
-          <div className="inline-flex rounded-xl bg-[#111827] border border-white/10 p-0.5">
-            <button
-              type="button"
-              onClick={() => onChangeDraft((prev) => ({ ...prev, textMode: false }))}
-              className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-                !draft.textMode
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <AlignLeft className="w-3.5 h-3.5" />
-              <span>Таблица</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeDraft((prev) => ({ ...prev, textMode: true }))}
-              className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition ${
-                draft.textMode
-                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <FileText className="w-3.5 h-3.5" />
-              <span>Быстрый текстовый ввод</span>
-            </button>
-          </div>
         </div>
       </div>
 
       {/* 2-Column Desktop Layout (70% / 30%) */}
       <div className="grid grid-cols-1 lg:grid-cols-[7fr_3fr] gap-4 items-start">
-        {/* ─── Left Column: Workout Cards / Quick Text ─── */}
+        {/* ─── Left Column: Workout Exercise Cards ─── */}
         <div className="space-y-3 min-w-0">
           {/* Notes + Quick tools */}
           <div className="flex flex-col sm:flex-row gap-2">
@@ -889,171 +719,45 @@ export function WorkoutEntryForm({
               className="flex-1 h-9 px-3.5 rounded-xl bg-[#111827] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:bg-[#0b0f19] focus:border-blue-400/70 focus:ring-2 focus:ring-blue-500/30 transition"
             />
 
-            {!draft.textMode && (
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {entries.length > 0 && draft.exercises.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleFillAllFromPrevious}
-                    title="Заполнить пустые упражнения результатами прошлой тренировки"
-                    className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition"
-                  >
-                    <History className="w-3.5 h-3.5 text-blue-400" />
-                    <span className="hidden sm:inline">Как в прошлый раз</span>
-                    <span className="sm:hidden">Прошлая</span>
-                  </button>
-                )}
-                {draft.exercises.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleClearTable}
-                    title="Удалить все карточки упражнений"
-                    className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition"
-                  >
-                    <Eraser className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Очистить</span>
-                  </button>
-                )}
-                {program.length > 0 && draft.exercises.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleLoadFromProgram}
-                    className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition"
-                  >
-                    <Layers className="w-3.5 h-3.5 text-blue-400" />
-                    <span>Из программы</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {draft.textMode ? (
-            /* ─── Quick Text Input Mode ─── */
-            <div className="space-y-3">
-              <div className="rounded-2xl bg-[#111827] border border-white/10 p-4 space-y-3 shadow-lg shadow-black/20">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-slate-300">
-                    Вставьте или введите тренировку текстом (1 упражнение = 1 строка):
-                  </label>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {program.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleInsertTextTemplate}
-                        className="h-7 px-2.5 rounded-lg bg-[#0b0f19] hover:bg-slate-800 border border-white/10 text-[11px] font-semibold text-slate-300 transition"
-                      >
-                        Вставить шаблон ({program.length} упр.)
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleCopyTableToText}
-                      className="h-7 px-2.5 rounded-lg bg-[#0b0f19] hover:bg-slate-800 border border-white/10 text-[11px] font-semibold text-slate-300 transition"
-                    >
-                      Из таблицы
-                    </button>
-                    {draft.rawText && (
-                      <button
-                        type="button"
-                        onClick={() => onChangeDraft((prev) => ({ ...prev, rawText: '' }))}
-                        className="h-7 px-2 rounded-lg bg-[#0b0f19] hover:bg-slate-800 border border-white/10 text-[11px] text-slate-400 hover:text-rose-300 transition"
-                      >
-                        Очистить
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <textarea
-                  value={draft.rawText}
-                  onChange={(e) => onChangeDraft((prev) => ({ ...prev, rawText: e.target.value }))}
-                  rows={13}
-                  placeholder={`Тяга вертикального блока: 60x10, 60x9, 60x8\nЖим гантелей на наклонной скамье: 20x10, 20x9\nТяга в рычажном хаммере: 50x12, 50x10, 50x10\nСкручивания: 15, 15, 15\n...`}
-                  className="w-full bg-[#0b0f19] border border-white/10 rounded-xl px-3.5 py-3 text-sm text-white placeholder:text-slate-600 outline-none focus:border-blue-400/70 focus:ring-2 focus:ring-blue-500/30 font-mono leading-relaxed resize-y min-h-[180px] transition"
-                />
-
-                <p className="text-[11px] text-slate-500">
-                  Поддерживаются разделители <code className="text-slate-400">:</code>,{' '}
-                  <code className="text-slate-400">—</code>, <code className="text-slate-400"> - </code> и записи{' '}
-                  <code className="text-slate-400">60x10</code>, <code className="text-slate-400">60×10</code>,{' '}
-                  <code className="text-slate-400">60*10</code> (для упражнений без веса можно писать просто{' '}
-                  <code className="text-slate-400">15, 15, 14</code>).
-                </p>
-              </div>
-
-              {(parsedTextPreview.exercises.length > 0 || parsedTextPreview.unparsedLines.length > 0) && (
-                <div className="rounded-2xl bg-[#111827] border border-white/10 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-400" />
-                      <span className="text-xs font-bold text-white">
-                        Распознано упражнений: {parsedTextPreview.exercises.length}
-                      </span>
-                    </div>
-                    {parsedTextPreview.exercises.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleApplyTextToTable}
-                        className="h-7 px-2.5 rounded-lg bg-blue-600/15 hover:bg-blue-600/25 border border-blue-400/35 text-[11px] font-semibold text-blue-300 flex items-center gap-1 transition"
-                      >
-                        <ArrowRightLeft className="w-3 h-3" />
-                        Открыть в таблице
-                      </button>
-                    )}
-                  </div>
-
-                  {parsedTextPreview.exercises.length > 0 && (
-                    <div className="divide-y divide-white/5 rounded-xl bg-[#0b0f19] border border-white/10">
-                      {parsedTextPreview.exercises.map((ex, i) => {
-                        const prog = programMap.get(ex.name.toLowerCase());
-                        const dp = checkDoubleProgression(ex.sets, prog);
-                        return (
-                          <div
-                            key={`${ex.name}-${i}`}
-                            className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span className="text-slate-200 font-medium">{ex.name}</span>
-                              {ex.matchedFrom && (
-                                <span className="text-[10px] text-slate-500">
-                                  (из «{ex.matchedFrom}»)
-                                </span>
-                              )}
-                              {dp.shouldIncrease && (
-                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold">
-                                  + Вес
-                                </span>
-                              )}
-                            </div>
-                            <span className="font-mono text-slate-200 tabular-nums">
-                              {formatSetsCompact(ex.sets)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {parsedTextPreview.unparsedLines.length > 0 && (
-                    <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 space-y-1">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>Не распознаны строки ({parsedTextPreview.unparsedLines.length}):</span>
-                      </div>
-                      <ul className="text-[11px] text-amber-200/80 font-mono space-y-0.5 pl-5 list-disc">
-                        {parsedTextPreview.unparsedLines.map((line, idx) => (
-                          <li key={idx}>{line}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {entries.length > 0 && draft.exercises.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleFillAllFromPrevious}
+                  title="Заполнить пустые упражнения результатами прошлой тренировки"
+                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition"
+                >
+                  <History className="w-3.5 h-3.5 text-blue-400" />
+                  <span className="hidden sm:inline">Как в прошлый раз</span>
+                  <span className="sm:hidden">Прошлая</span>
+                </button>
+              )}
+              {draft.exercises.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearTable}
+                  title="Удалить все карточки упражнений"
+                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition"
+                >
+                  <Eraser className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Очистить</span>
+                </button>
+              )}
+              {program.length > 0 && draft.exercises.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleLoadFromProgram}
+                  className="h-9 px-2.5 rounded-xl bg-[#111827] hover:bg-[#172033] border border-white/10 hover:border-white/20 text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5 transition"
+                >
+                  <Layers className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Из программы</span>
+                </button>
               )}
             </div>
-          ) : (
-            /* ─── Compact 2-Column Grid of Exercise Cards ─── */
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          </div>
+
+          {/* ─── Compact 2-Column Grid of Exercise Cards ─── */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
               {draft.exercises.length === 0 ? (
                 <div className="xl:col-span-2 rounded-2xl bg-[#111827] border border-dashed border-white/15 p-8 text-center space-y-4">
                   <Dumbbell className="w-7 h-7 text-slate-500 mx-auto" />
@@ -1364,7 +1068,6 @@ export function WorkoutEntryForm({
                 </button>
               )}
             </div>
-          )}
 
           {/* Mobile Save Button */}
           <button

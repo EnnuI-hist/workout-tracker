@@ -1,4 +1,9 @@
-import type { ExerciseEntry, SetEntry } from '../types/workout.ts';
+import type {
+  ExerciseCategory,
+  ExerciseEntry,
+  ProgramExercise,
+  SetEntry,
+} from '../types/workout.ts';
 
 /**
  * Parses free-form workout text into structured ExerciseEntry[].
@@ -191,4 +196,136 @@ export function matchToProgramName(parsedName: string, programNames: string[]): 
   }
 
   return bestName;
+}
+
+const DEFAULT_PROGRAM_SETS = 3;
+const DEFAULT_PROGRAM_MIN_REPS = 8;
+const DEFAULT_PROGRAM_MAX_REPS = 12;
+
+function parseTargetSpec(rawSpec: string): {
+  targetSets: number;
+  targetRepMin: number;
+  targetRepMax: number;
+} | null {
+  const cleaned = rawSpec
+    .replace(/\s*(?:повт\.?|повторений|раз|reps?|подх\.?|подходов|sets?)\b/gi, '')
+    .trim();
+  if (!cleaned) return null;
+
+  // Format: 3x8-12 or 3×8–12 or 3x10
+  const setsRepsMatch = cleaned.match(
+    /^(\d+)\s*[xX×хХ*]\s*(\d+)(?:\s*[-–—]\s*(\d+))?$/
+  );
+  if (setsRepsMatch) {
+    const targetSets = Math.max(1, Math.min(20, parseInt(setsRepsMatch[1], 10)));
+    const targetRepMin = Math.max(1, Math.min(200, parseInt(setsRepsMatch[2], 10)));
+    const rawMax = setsRepsMatch[3] ? parseInt(setsRepsMatch[3], 10) : targetRepMin;
+    const targetRepMax = Math.max(targetRepMin, Math.min(200, rawMax));
+    return { targetSets, targetRepMin, targetRepMax };
+  }
+
+  // Format: 8-12 (rep range without sets -> default 3 sets)
+  const rangeOnlyMatch = cleaned.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+  if (rangeOnlyMatch) {
+    const targetRepMin = Math.max(1, Math.min(200, parseInt(rangeOnlyMatch[1], 10)));
+    const targetRepMax = Math.max(
+      targetRepMin,
+      Math.min(200, parseInt(rangeOnlyMatch[2], 10))
+    );
+    return { targetSets: DEFAULT_PROGRAM_SETS, targetRepMin, targetRepMax };
+  }
+
+  return null;
+}
+
+/**
+ * Parses multi-line program text into ProgramExercise[].
+ * Supported line formats:
+ *   Название упражнения: 3x8-12
+ *   Название упражнения (3x8-12)
+ *   Название упражнения — 3x8-12
+ *   Название упражнения
+ */
+export function parseProgramText(
+  text: string,
+  categoryLookup?: Map<string, ExerciseCategory>
+): ProgramExercise[] {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  const result: ProgramExercise[] = [];
+
+  for (const rawLine of lines) {
+    if (/^[-=_*]{2,}$/.test(rawLine)) continue;
+    const line = rawLine.replace(/^(?:\d+[.)]|[-•*])\s+/, '').trim();
+    if (!line) continue;
+
+    let name = line;
+    let spec: ReturnType<typeof parseTargetSpec> = null;
+
+    // 1. Trailing parentheses: "Название (3x8-12)" or "Название (3x8-12 повт.)"
+    const parenMatch = line.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+    if (parenMatch) {
+      const parsed = parseTargetSpec(parenMatch[2]);
+      if (parsed) {
+        name = parenMatch[1].trim();
+        spec = parsed;
+      }
+    }
+
+    // 2. Explicit separator: ":", "—", "–", or spaced " - "
+    if (!spec) {
+      const sepMatch = line.match(/^(.+?)\s*(?::|—|–|\s-\s)\s*(.+)$/);
+      if (sepMatch) {
+        const parsed = parseTargetSpec(sepMatch[2]);
+        if (parsed) {
+          name = sepMatch[1].trim();
+          spec = parsed;
+        }
+      }
+    }
+
+    // 3. Space-separated trailing spec: "Название 3x8-12"
+    if (!spec) {
+      const tailMatch = line.match(
+        /^(.+?)\s+(\d+\s*[xX×хХ*]\s*\d+(?:\s*[-–—]\s*\d+)?(?:\s*(?:повт\.?|раз|reps?))?)\s*$/i
+      );
+      if (tailMatch) {
+        const parsed = parseTargetSpec(tailMatch[2]);
+        if (parsed) {
+          name = tailMatch[1].trim();
+          spec = parsed;
+        }
+      }
+    }
+
+    name = name.replace(/[:—–\s]+$/, '').trim();
+    if (!name) continue;
+
+    const category = categoryLookup?.get(name.toLowerCase()) ?? 'Другое';
+
+    result.push({
+      name,
+      category,
+      targetSets: spec?.targetSets ?? DEFAULT_PROGRAM_SETS,
+      targetRepMin: spec?.targetRepMin ?? DEFAULT_PROGRAM_MIN_REPS,
+      targetRepMax: spec?.targetRepMax ?? DEFAULT_PROGRAM_MAX_REPS,
+    });
+  }
+
+  return result;
+}
+
+export function formatProgramAsText(exercises: ProgramExercise[]): string {
+  return exercises
+    .map((p) => {
+      const range =
+        p.targetRepMin === p.targetRepMax
+          ? String(p.targetRepMin)
+          : `${p.targetRepMin}-${p.targetRepMax}`;
+      return `${p.name}: ${p.targetSets}x${range}`;
+    })
+    .join('\n');
 }

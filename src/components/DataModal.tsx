@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   Edit3,
+  FileText,
   FolderPlus,
   Plus,
   RefreshCw,
@@ -15,7 +16,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type {
   AppDatabase,
   ExerciseCategory,
@@ -24,6 +25,7 @@ import type {
 } from '../types/workout.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle, normalizeCategory } from '../utils/categories.ts';
 import { exportJson, parseImportedJson } from '../utils/storage.ts';
+import { formatProgramAsText, parseProgramText } from '../utils/textParser.ts';
 
 interface DataModalProps {
   isOpen: boolean;
@@ -31,7 +33,7 @@ interface DataModalProps {
   db: AppDatabase;
   onImportDatabase: (nextDb: AppDatabase) => void;
   onSelectProgram: (programId: string) => void;
-  onCreateProgram: (name: string) => string;
+  onCreateProgram: (name: string, initialExercises?: ProgramExercise[]) => string;
   onRenameProgram: (programId: string, name: string) => void;
   onDeleteProgram: (programId: string) => void;
   onUpdateProgramExercises: (programId: string, nextExercises: ProgramExercise[]) => void;
@@ -267,10 +269,27 @@ export function DataModal({
   } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [newProgramName, setNewProgramName] = useState('');
+  const [newProgramText, setNewProgramText] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() =>
     db.activeProgramId ? new Set([db.activeProgramId]) : new Set()
   );
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [textEditingId, setTextEditingId] = useState<string | null>(null);
+  const [textDraft, setTextDraft] = useState('');
+
+  const catalogCategoryMap = useMemo(() => {
+    const map = new Map<string, ExerciseCategory>();
+    for (const ex of db.exercises) {
+      const key = ex.name.trim().toLowerCase();
+      if (key) map.set(key, ex.category);
+    }
+    return map;
+  }, [db.exercises]);
+
+  const parsedNewProgramExercises = useMemo(
+    () => (newProgramText.trim() ? parseProgramText(newProgramText, catalogCategoryMap) : []),
+    [newProgramText, catalogCategoryMap]
+  );
 
   if (!isOpen) return null;
 
@@ -310,12 +329,43 @@ export function DataModal({
 
   const handleCreateProgramClick = () => {
     const label = newProgramName.trim() || `Программа ${db.programs.length + 1}`;
-    const createdId = onCreateProgram(label);
+    const parsedExercises = newProgramText.trim()
+      ? parseProgramText(newProgramText, catalogCategoryMap)
+      : [];
+    const createdId = onCreateProgram(label, parsedExercises);
     setNewProgramName('');
+    setNewProgramText('');
     setExpandedIds((prev) => new Set(prev).add(createdId));
     setStatusMessage({
       type: 'success',
-      text: `Создана программа «${label}». Добавьте упражнения внутрь карточки.`,
+      text:
+        parsedExercises.length > 0
+          ? `Создана программа «${label}» (${parsedExercises.length} упр.).`
+          : `Создана программа «${label}». Добавьте упражнения внутрь карточки.`,
+    });
+  };
+
+  const openTextEditorForProgram = (prog: WorkoutProgram) => {
+    if (textEditingId === prog.id) {
+      setTextEditingId(null);
+      return;
+    }
+    setTextEditingId(prog.id);
+    setTextDraft(formatProgramAsText(prog.exercises));
+  };
+
+  const saveTextEditorForProgram = (prog: WorkoutProgram) => {
+    const categoryLookup = new Map<string, ExerciseCategory>(catalogCategoryMap);
+    for (const ex of prog.exercises) {
+      const key = ex.name.trim().toLowerCase();
+      if (key && ex.category) categoryLookup.set(key, normalizeCategory(ex.category));
+    }
+    const parsed = parseProgramText(textDraft, categoryLookup);
+    onUpdateProgramExercises(prog.id, parsed);
+    setTextEditingId(null);
+    setStatusMessage({
+      type: 'success',
+      text: `Обновлён список «${prog.name || 'Без названия'}»: ${parsed.length} упр.`,
     });
   };
 
@@ -426,29 +476,52 @@ export function DataModal({
               </button>
             </div>
 
-            {/* Create new program */}
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newProgramName}
-                onChange={(e) => setNewProgramName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleCreateProgramClick();
-                  }
-                }}
-                placeholder="Название новой программы (например, Фуллбоди А или Верх / Низ)..."
-                className="flex-1 h-10 px-3 rounded-xl bg-[#0f131a] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
-              />
-              <button
-                type="button"
-                onClick={handleCreateProgramClick}
-                className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-md shadow-blue-600/20 transition"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                <span>Создать</span>
-              </button>
+            {/* Create new program (name + multi-line exercise list) */}
+            <div className="rounded-2xl bg-[#0f131a] border border-white/10 p-3 space-y-2.5">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newProgramName}
+                  onChange={(e) => setNewProgramName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCreateProgramClick();
+                    }
+                  }}
+                  placeholder="Название новой программы (например, Фуллбоди А или Верх / Низ)..."
+                  className="flex-1 h-9 px-3 rounded-xl bg-[#0b0f19] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
+                />
+                <button
+                  type="button"
+                  onClick={handleCreateProgramClick}
+                  className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-md shadow-blue-600/20 transition"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Создать</span>
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <textarea
+                  value={newProgramText}
+                  onChange={(e) => setNewProgramText(e.target.value)}
+                  rows={4}
+                  placeholder={`Быстрый ввод списка упражнений (1 строка = 1 упр., необязательно):\nТяга вертикального блока: 3x8-12\nЖим гантелей на наклонной (3x6-10)\nСкручивания`}
+                  className="w-full bg-[#0b0f19] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 outline-none focus:border-blue-400/70 focus:ring-2 focus:ring-blue-500/30 font-mono leading-relaxed resize-y min-h-[82px] transition"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                  <span>
+                    Форматы: <code className="text-slate-400">Название: 3x8-12</code>,{' '}
+                    <code className="text-slate-400">Название (3x8-12)</code> или просто название
+                  </span>
+                  {parsedNewProgramExercises.length > 0 && (
+                    <span className="text-emerald-400 font-semibold tabular-nums">
+                      Распознано: {parsedNewProgramExercises.length} упр.
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
 
             {/* Programs Accordion List */}
@@ -592,122 +665,178 @@ export function DataModal({
                       {/* Expanded Nested Exercise List */}
                       {isExpanded && (
                         <div className="border-t border-white/10 bg-[#0b0f19]/65 p-3 space-y-2.5">
-                          {prog.exercises.length === 0 ? (
-                            <p className="text-xs text-slate-500 text-center py-2">
-                              В этой программе пока нет упражнений.
-                            </p>
-                          ) : (
-                            <div className="space-y-1.5">
-                              {prog.exercises.map((p, idx) => (
-                                <div
-                                  key={`${prog.id}-${idx}`}
-                                  className="rounded-xl bg-[#161b26] border border-white/10 p-2.5 space-y-2"
-                                >
-                                  {/* Row 1: Order + Name + Reorder/Delete */}
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                                      <span className="text-[11px] font-mono font-semibold text-slate-500 w-5 shrink-0">
-                                        {String(idx + 1).padStart(2, '0')}
-                                      </span>
-                                      <input
-                                        type="text"
-                                        value={p.name}
-                                        placeholder="Название упражнения..."
-                                        onChange={(e) =>
-                                          updateProgramItem(prog, idx, { name: e.target.value })
-                                        }
-                                        className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#0b0f19] border border-white/10 text-xs font-semibold text-white placeholder:text-slate-600 outline-none focus:border-blue-400"
-                                      />
-                                    </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold text-slate-400">
+                              {textEditingId === prog.id
+                                ? 'Редактирование списка текстом (1 строка = 1 упр.)'
+                                : `Упражнения программы (${prog.exercises.length})`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openTextEditorForProgram(prog)}
+                              className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition ${
+                                textEditingId === prog.id
+                                  ? 'bg-blue-600/20 border-blue-400/50 text-blue-200'
+                                  : 'bg-[#161b26] hover:bg-slate-800 border-white/10 text-slate-300'
+                              }`}
+                            >
+                              <FileText className="w-3 h-3 text-blue-400" />
+                              <span>{textEditingId === prog.id ? 'К карточкам' : 'Текстом'}</span>
+                            </button>
+                          </div>
 
-                                    <div className="flex items-center gap-0.5 shrink-0">
-                                      <button
-                                        type="button"
-                                        disabled={idx === 0}
-                                        onClick={() => moveProgramItem(prog, idx, -1)}
-                                        title="Поднять выше"
-                                        aria-label="Поднять выше"
-                                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
-                                      >
-                                        <ArrowUp className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        disabled={idx === prog.exercises.length - 1}
-                                        onClick={() => moveProgramItem(prog, idx, 1)}
-                                        title="Опустить ниже"
-                                        aria-label="Опустить ниже"
-                                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
-                                      >
-                                        <ArrowDown className="w-3.5 h-3.5" />
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => removeProgramItem(prog, idx)}
-                                        title="Удалить из программы"
-                                        aria-label={`Удалить ${p.name || idx + 1} из программы`}
-                                        className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {/* Row 2: Category + Sets & Rep range */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 pl-7">
-                                    <CategorySelect
-                                      value={normalizeCategory(p.category)}
-                                      onChange={(cat) =>
-                                        updateProgramItem(prog, idx, { category: cat })
-                                      }
-                                      ariaLabel={`Категория упражнения ${p.name || idx + 1}`}
-                                    />
-
-                                    <div className="flex items-center gap-1 text-[11px] text-slate-400">
-                                      <NumericField
-                                        value={p.targetSets}
-                                        min={1}
-                                        max={20}
-                                        title="Подходы"
-                                        onCommit={(val) =>
-                                          updateProgramItem(prog, idx, { targetSets: val })
-                                        }
-                                      />
-                                      <span>×</span>
-                                      <NumericField
-                                        value={p.targetRepMin}
-                                        min={1}
-                                        max={200}
-                                        title="Мин. повторений"
-                                        onCommit={(val) =>
-                                          updateProgramItem(prog, idx, { targetRepMin: val })
-                                        }
-                                      />
-                                      <span>–</span>
-                                      <NumericField
-                                        value={p.targetRepMax}
-                                        min={1}
-                                        max={200}
-                                        title="Макс. повторений"
-                                        onCommit={(val) =>
-                                          updateProgramItem(prog, idx, { targetRepMax: val })
-                                        }
-                                      />
-                                      <span className="pl-0.5">повт.</span>
-                                    </div>
-                                  </div>
+                          {textEditingId === prog.id ? (
+                            <div className="space-y-2">
+                              <textarea
+                                value={textDraft}
+                                onChange={(e) => setTextDraft(e.target.value)}
+                                rows={7}
+                                placeholder={`Тяга вертикального блока: 3x8-12\nЖим гантелей на наклонной (3x6-10)\nСкручивания`}
+                                className="w-full bg-[#161b26] border border-white/10 rounded-xl px-3 py-2.5 text-xs text-white placeholder:text-slate-600 outline-none focus:border-blue-400 font-mono leading-relaxed resize-y min-h-[120px]"
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[10px] text-slate-400 tabular-nums">
+                                  Распознано: {parseProgramText(textDraft).length} упр.
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setTextEditingId(null)}
+                                    className="h-8 px-3 rounded-lg bg-[#161b26] border border-white/10 text-xs text-slate-300 hover:text-white transition"
+                                  >
+                                    Отмена
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => saveTextEditorForProgram(prog)}
+                                    className="h-8 px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Сохранить</span>
+                                  </button>
                                 </div>
-                              ))}
+                              </div>
                             </div>
-                          )}
+                          ) : (
+                            <>
+                              {prog.exercises.length === 0 ? (
+                                <p className="text-xs text-slate-500 text-center py-2">
+                                  В этой программе пока нет упражнений.
+                                </p>
+                              ) : (
+                                <div className="space-y-1.5">
+                                  {prog.exercises.map((p, idx) => (
+                                    <div
+                                      key={`${prog.id}-${idx}`}
+                                      className="rounded-xl bg-[#161b26] border border-white/10 p-2.5 space-y-2"
+                                    >
+                                      {/* Row 1: Order + Name + Reorder/Delete */}
+                                      <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                                          <span className="text-[11px] font-mono font-semibold text-slate-500 w-5 shrink-0">
+                                            {String(idx + 1).padStart(2, '0')}
+                                          </span>
+                                          <input
+                                            type="text"
+                                            value={p.name}
+                                            placeholder="Название упражнения..."
+                                            onChange={(e) =>
+                                              updateProgramItem(prog, idx, { name: e.target.value })
+                                            }
+                                            className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#0b0f19] border border-white/10 text-xs font-semibold text-white placeholder:text-slate-600 outline-none focus:border-blue-400"
+                                          />
+                                        </div>
 
-                          {/* Manual Add Form */}
-                          <ProgramManualAddForm
-                            onAdd={(exercise) => addManualExerciseToProgram(prog, exercise)}
-                            onError={(text) => setStatusMessage({ type: 'error', text })}
-                            hasExercises={prog.exercises.length > 0}
-                            onClear={() => clearProgramExercises(prog)}
-                          />
+                                        <div className="flex items-center gap-0.5 shrink-0">
+                                          <button
+                                            type="button"
+                                            disabled={idx === 0}
+                                            onClick={() => moveProgramItem(prog, idx, -1)}
+                                            title="Поднять выше"
+                                            aria-label="Поднять выше"
+                                            className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
+                                          >
+                                            <ArrowUp className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={idx === prog.exercises.length - 1}
+                                            onClick={() => moveProgramItem(prog, idx, 1)}
+                                            title="Опустить ниже"
+                                            aria-label="Опустить ниже"
+                                            className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
+                                          >
+                                            <ArrowDown className="w-3.5 h-3.5" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => removeProgramItem(prog, idx)}
+                                            title="Удалить из программы"
+                                            aria-label={`Удалить ${p.name || idx + 1} из программы`}
+                                            className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      {/* Row 2: Category + Sets & Rep range */}
+                                      <div className="flex flex-wrap items-center justify-between gap-2 pl-7">
+                                        <CategorySelect
+                                          value={normalizeCategory(p.category)}
+                                          onChange={(cat) =>
+                                            updateProgramItem(prog, idx, { category: cat })
+                                          }
+                                          ariaLabel={`Категория упражнения ${p.name || idx + 1}`}
+                                        />
+
+                                        <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                                          <NumericField
+                                            value={p.targetSets}
+                                            min={1}
+                                            max={20}
+                                            title="Подходы"
+                                            onCommit={(val) =>
+                                              updateProgramItem(prog, idx, { targetSets: val })
+                                            }
+                                          />
+                                          <span>×</span>
+                                          <NumericField
+                                            value={p.targetRepMin}
+                                            min={1}
+                                            max={200}
+                                            title="Мин. повторений"
+                                            onCommit={(val) =>
+                                              updateProgramItem(prog, idx, { targetRepMin: val })
+                                            }
+                                          />
+                                          <span>–</span>
+                                          <NumericField
+                                            value={p.targetRepMax}
+                                            min={1}
+                                            max={200}
+                                            title="Макс. повторений"
+                                            onCommit={(val) =>
+                                              updateProgramItem(prog, idx, { targetRepMax: val })
+                                            }
+                                          />
+                                          <span className="pl-0.5">повт.</span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {/* Manual Add Form */}
+                              <ProgramManualAddForm
+                                onAdd={(exercise) => addManualExerciseToProgram(prog, exercise)}
+                                onError={(text) => setStatusMessage({ type: 'error', text })}
+                                hasExercises={prog.exercises.length > 0}
+                                onClear={() => clearProgramExercises(prog)}
+                              />
+                            </>
+                          )}
                         </div>
                       )}
                     </div>

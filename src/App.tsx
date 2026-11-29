@@ -160,21 +160,24 @@ export function App() {
     [db.programs]
   );
 
-  const handleCreateProgram = useCallback((name: string): string => {
-    const newId = generateId();
-    const newProg: WorkoutProgram = {
-      id: newId,
-      name: name.trim() || 'Новая программа',
-      exercises: [],
-    };
-    setDb((prev) => ({
-      ...prev,
-      programs: [...prev.programs, newProg],
-      activeProgramId: newProg.id,
-      program: [],
-    }));
-    return newId;
-  }, []);
+  const handleCreateProgram = useCallback(
+    (name: string, initialExercises: ProgramExercise[] = []): string => {
+      const newId = generateId();
+      const newProg: WorkoutProgram = {
+        id: newId,
+        name: name.trim() || 'Новая программа',
+        exercises: initialExercises,
+      };
+      setDb((prev) => ({
+        ...prev,
+        programs: [...prev.programs, newProg],
+        activeProgramId: newProg.id,
+        program: initialExercises,
+      }));
+      return newId;
+    },
+    []
+  );
 
   const handleRenameProgram = useCallback((programId: string, name: string) => {
     setDb((prev) => ({
