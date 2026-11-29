@@ -81,6 +81,8 @@ export function loadEntryDraft(): WorkoutDraftState | null {
     return {
       date: typeof parsed.date === 'string' ? parsed.date : '',
       notes: typeof parsed.notes === 'string' ? parsed.notes : '',
+      bodyWeight: typeof parsed.bodyWeight === 'string' ? parsed.bodyWeight : undefined,
+      duration: typeof parsed.duration === 'string' ? parsed.duration : undefined,
       exercises: parsed.exercises,
       textMode: Boolean(parsed.textMode),
       rawText: typeof parsed.rawText === 'string' ? parsed.rawText : '',
@@ -259,24 +261,30 @@ function normalizeDb(raw: Partial<AppDatabase>): AppDatabase {
                 Array.isArray((e as WorkoutEntry).exercises)
             )
         )
-        .map((e) => ({
-          id: e.id,
-          date: e.date,
-          createdAt: typeof e.createdAt === 'number' ? e.createdAt : undefined,
-          notes: typeof e.notes === 'string' && e.notes.trim() ? e.notes.trim() : undefined,
-          exercises: e.exercises
-            .filter((ex) => ex && typeof ex.name === 'string' && Array.isArray(ex.sets))
-            .map((ex) => ({
-              name: ex.name.trim(),
-              sets: ex.sets
-                .map((s) => ({
-                  weight: Math.max(0, Number(s?.weight) || 0),
-                  reps: Math.max(0, Math.round(Number(s?.reps) || 0)),
-                }))
-                .filter((s) => s.reps > 0),
-            }))
-            .filter((ex) => ex.name.length > 0 && ex.sets.length > 0),
-        }))
+        .map((e) => {
+          const bw = Number(e.bodyWeight);
+          const dur = Number(e.duration);
+          return {
+            id: e.id,
+            date: e.date,
+            createdAt: typeof e.createdAt === 'number' ? e.createdAt : undefined,
+            bodyWeight: Number.isFinite(bw) && bw > 0 ? Math.round(bw * 10) / 10 : undefined,
+            duration: Number.isFinite(dur) && dur > 0 ? Math.round(dur) : undefined,
+            notes: typeof e.notes === 'string' && e.notes.trim() ? e.notes.trim() : undefined,
+            exercises: e.exercises
+              .filter((ex) => ex && typeof ex.name === 'string' && Array.isArray(ex.sets))
+              .map((ex) => ({
+                name: ex.name.trim(),
+                sets: ex.sets
+                  .map((s) => ({
+                    weight: Math.max(0, Number(s?.weight) || 0),
+                    reps: Math.max(0, Math.round(Number(s?.reps) || 0)),
+                  }))
+                  .filter((s) => s.reps > 0),
+              }))
+              .filter((ex) => ex.name.length > 0 && ex.sets.length > 0),
+          };
+        })
         .filter((e) => e.exercises.length > 0)
     : [];
 

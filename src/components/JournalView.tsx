@@ -3,9 +3,11 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCopy,
+  Clock,
   Edit3,
   Plus,
   Save,
+  Scale,
   Search,
   Trash2,
   X,
@@ -226,6 +228,24 @@ function EntryCard({
               {entry.exercises.length} упр. · {totalSets} подх.
               {tonnage > 0 ? ` · ${formatNum(tonnage)} кг` : ''}
             </span>
+            {entry.bodyWeight !== undefined && (
+              <span
+                title="Вес тела"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b0f19] border border-blue-400/25 text-[11px] font-semibold text-blue-300 tabular-nums"
+              >
+                <Scale className="w-3 h-3 text-blue-400" />
+                <span>{formatNum(entry.bodyWeight)} кг</span>
+              </span>
+            )}
+            {entry.duration !== undefined && (
+              <span
+                title="Длительность тренировки"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#0b0f19] border border-emerald-400/25 text-[11px] font-semibold text-emerald-300 tabular-nums"
+              >
+                <Clock className="w-3 h-3 text-emerald-400" />
+                <span>{entry.duration} мин</span>
+              </span>
+            )}
           </div>
           {entry.notes && (
             <p className="text-xs text-slate-400 italic">📝 {entry.notes}</p>
@@ -357,6 +377,12 @@ function EditModal({
 }) {
   const [date, setDate] = useState(entry.date);
   const [notes, setNotes] = useState(entry.notes ?? '');
+  const [bodyWeight, setBodyWeight] = useState(
+    entry.bodyWeight !== undefined ? String(entry.bodyWeight) : ''
+  );
+  const [duration, setDuration] = useState(
+    entry.duration !== undefined ? String(entry.duration) : ''
+  );
   const [exercises, setExercises] = useState<EditableExercise[]>(() =>
     entry.exercises.map((ex) => ({
       name: ex.name,
@@ -434,9 +460,22 @@ function EditModal({
 
     if (cleanedExercises.length === 0) return;
 
+    const rawBw = bodyWeight.trim().replace(',', '.');
+    const parsedBw = rawBw !== '' ? parseFloat(rawBw) : NaN;
+    const nextBodyWeight =
+      !Number.isNaN(parsedBw) && parsedBw > 0
+        ? Math.round(parsedBw * 10) / 10
+        : undefined;
+
+    const parsedDur = duration.trim() !== '' ? parseInt(duration.trim(), 10) : NaN;
+    const nextDuration =
+      !Number.isNaN(parsedDur) && parsedDur > 0 ? Math.round(parsedDur) : undefined;
+
     onSave({
       ...entry,
       date: date || entry.date,
+      bodyWeight: nextBodyWeight,
+      duration: nextDuration,
       notes: notes.trim() || undefined,
       exercises: cleanedExercises,
     });
@@ -481,6 +520,34 @@ function EditModal({
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Необязательно..."
                 className="h-10 px-3 rounded-xl bg-[#0b0f19] border border-slate-700/80 text-sm text-white outline-none focus:border-blue-500"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-400">Вес тела (кг)</span>
+              <input
+                type="number"
+                step="0.1"
+                min="20"
+                max="400"
+                inputMode="decimal"
+                value={bodyWeight}
+                onChange={(e) => setBodyWeight(e.target.value)}
+                placeholder="Например: 82.5"
+                className="h-10 px-3 rounded-xl bg-[#0b0f19] border border-slate-700/80 text-sm text-white outline-none focus:border-blue-500 tabular-nums"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-slate-400">Время тренировки (мин)</span>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                max="600"
+                inputMode="numeric"
+                value={duration}
+                onChange={(e) => setDuration(e.target.value.replace(/\D/g, ''))}
+                placeholder="Например: 65"
+                className="h-10 px-3 rounded-xl bg-[#0b0f19] border border-slate-700/80 text-sm text-white outline-none focus:border-blue-500 tabular-nums"
               />
             </label>
           </div>

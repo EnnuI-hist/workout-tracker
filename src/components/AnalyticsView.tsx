@@ -3,7 +3,9 @@ import {
   Award,
   BarChart3,
   Calendar,
+  Clock,
   Dumbbell,
+  Scale,
   TrendingUp,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -26,6 +28,7 @@ import {
   formatNum,
   formatShortDate,
   getAllPRs,
+  getBodyWeightSeries,
   getProgressionSeries,
   getProgressionSummary,
   getTodayISO,
@@ -70,6 +73,14 @@ export function AnalyticsView({ entries, program }: AnalyticsViewProps) {
     [entries, todayISO]
   );
 
+  const bodyWeightSeries = useMemo(() => getBodyWeightSeries(entries), [entries]);
+  const bodyWeightDelta = useMemo(() => {
+    if (bodyWeightSeries.length < 2) return null;
+    const first = bodyWeightSeries[0].bodyWeight;
+    const last = bodyWeightSeries[bodyWeightSeries.length - 1].bodyWeight;
+    return Math.round((last - first) * 10) / 10;
+  }, [bodyWeightSeries]);
+
   if (entries.length === 0) {
     return (
       <div className="rounded-2xl bg-[#111827] border border-slate-800 p-10 text-center space-y-2">
@@ -95,7 +106,7 @@ export function AnalyticsView({ entries, program }: AnalyticsViewProps) {
 
       {/* KPI */}
       {summary && (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-1">
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>Всего тренировок</span>
@@ -122,7 +133,77 @@ export function AnalyticsView({ entries, program }: AnalyticsViewProps) {
             </p>
             <p className="text-[11px] text-slate-500">за последние 30 дней</p>
           </div>
+          <div className="rounded-2xl bg-[#111827] border border-slate-800/90 p-4 space-y-1">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>Ср. длительность</span>
+              <Clock className="w-4 h-4 text-emerald-400" />
+            </div>
+            <p className="text-2xl font-bold text-white tabular-nums">
+              {summary.avgDuration !== null ? `${summary.avgDuration} мин` : '—'}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {summary.latestBodyWeight !== null
+                ? `Текущий вес: ${formatNum(summary.latestBodyWeight)} кг`
+                : 'время и вес тела'}
+            </p>
+          </div>
         </div>
+      )}
+
+      {/* Body Weight Dynamics */}
+      {bodyWeightSeries.length > 0 && (
+        <section className="rounded-2xl bg-[#111827] border border-slate-800/90 p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Scale className="w-5 h-5 text-blue-400" />
+              <h3 className="text-base font-bold text-white">Динамика собственного веса</h3>
+            </div>
+            <div className="flex items-center gap-2 text-xs tabular-nums">
+              <span className="px-2.5 py-1 rounded-full bg-[#0b0f19] border border-white/10 font-bold text-white">
+                {formatNum(bodyWeightSeries[bodyWeightSeries.length - 1].bodyWeight)} кг
+              </span>
+              {bodyWeightDelta !== null && (
+                <span
+                  className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                    bodyWeightDelta > 0
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                      : bodyWeightDelta < 0
+                      ? 'bg-sky-500/15 border-sky-400/35 text-sky-300'
+                      : 'bg-white/5 border-white/10 text-slate-400'
+                  }`}
+                >
+                  {bodyWeightDelta > 0 ? `+${formatNum(bodyWeightDelta)}` : formatNum(bodyWeightDelta)} кг за период
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="w-full min-w-0">
+            <ResponsiveContainer width="100%" height={190}>
+              <AreaChart data={bodyWeightSeries} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="gradBodyWeight" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#60a5fa" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#60a5fa" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                <XAxis dataKey="label" stroke="#64748b" tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} />
+                <YAxis stroke="#64748b" tick={{ fill: '#94a3b8', fontSize: 11 }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
+                <Tooltip content={<BodyWeightTooltip />} />
+                <Area
+                  type="monotone"
+                  dataKey="bodyWeight"
+                  stroke="#60a5fa"
+                  strokeWidth={2.5}
+                  fill="url(#gradBodyWeight)"
+                  dot={{ r: 4, fill: '#60a5fa', strokeWidth: 2, stroke: '#0e121b' }}
+                  activeDot={{ r: 6, fill: '#93c5fd' }}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
       )}
 
       {/* Exercise chart */}
@@ -410,6 +491,38 @@ export function AnalyticsView({ entries, program }: AnalyticsViewProps) {
 }
 
 /* ─── Custom tooltip ─── */
+
+function BodyWeightTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: Array<{
+    payload?: {
+      date: string;
+      bodyWeight: number;
+      duration?: number;
+    };
+  }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const point = payload[0].payload;
+  if (!point) return null;
+
+  return (
+    <div className="rounded-xl bg-[#0b0f19]/95 border border-slate-700 px-3 py-2.5 shadow-xl text-xs space-y-1">
+      <p className="font-semibold text-slate-200">{formatFullDate(point.date)}</p>
+      <p className="text-blue-300 font-bold tabular-nums">
+        Вес тела: {formatNum(point.bodyWeight)} кг
+      </p>
+      {point.duration !== undefined && (
+        <p className="text-emerald-300 tabular-nums">
+          Длительность: {point.duration} мин
+        </p>
+      )}
+    </div>
+  );
+}
 
 function ChartTooltip({
   active,

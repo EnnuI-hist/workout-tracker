@@ -21,7 +21,7 @@ import type {
   WorkoutEntry,
   WorkoutProgram,
 } from './types/workout.ts';
-import { generateId, getTodayISO } from './utils/calculations.ts';
+import { findLastBodyWeight, generateId, getTodayISO } from './utils/calculations.ts';
 import { DEFAULT_PROGRAM } from './utils/defaultProgram.ts';
 import {
   loadDatabase,
@@ -31,10 +31,13 @@ import {
   saveEntryDraft,
 } from './utils/storage.ts';
 
-function buildFreshDraft(): WorkoutDraftState {
+function buildFreshDraft(entries: WorkoutEntry[] = []): WorkoutDraftState {
+  const lastBodyWeight = findLastBodyWeight(entries);
   return {
     date: getTodayISO(),
     notes: '',
+    bodyWeight: lastBodyWeight !== undefined ? String(lastBodyWeight) : '',
+    duration: '',
     exercises: [],
     textMode: false,
     rawText: '',
@@ -49,9 +52,17 @@ export function App() {
       const programByName = new Map(
         db.program.map((p) => [p.name.trim().toLowerCase(), p])
       );
+      const lastBodyWeight = findLastBodyWeight(db.entries);
       return {
         ...saved,
         date: saved.date || getTodayISO(),
+        bodyWeight:
+          saved.bodyWeight !== undefined
+            ? saved.bodyWeight
+            : lastBodyWeight !== undefined
+            ? String(lastBodyWeight)
+            : '',
+        duration: saved.duration ?? '',
         exercises: saved.exercises.map((ex) => {
           const prog =
             !ex.isCustom && ex.targetRepMin === undefined
@@ -67,7 +78,7 @@ export function App() {
         }),
       };
     }
-    return buildFreshDraft();
+    return buildFreshDraft(db.entries);
   });
   const [activeTab, setActiveTab] = useState<NavTab>('entry');
   const [isDataModalOpen, setIsDataModalOpen] = useState(false);
@@ -93,15 +104,16 @@ export function App() {
 
   const handleSaveEntry = useCallback(
     (entry: WorkoutEntry) => {
+      const nextEntries = [entry, ...db.entries];
       setDb((prev) => ({
         ...prev,
         entries: [entry, ...prev.entries],
       }));
-      setDraft(buildFreshDraft());
+      setDraft(buildFreshDraft(nextEntries));
       showToast('Тренировка сохранена ✓');
       setActiveTab('journal');
     },
-    [showToast]
+    [db.entries, showToast]
   );
 
   const handleUpdateEntry = useCallback(
@@ -129,7 +141,7 @@ export function App() {
   const handleImportDatabase = useCallback(
     (imported: AppDatabase) => {
       setDb(imported);
-      setDraft(buildFreshDraft());
+      setDraft(buildFreshDraft(imported.entries));
       showToast('База тренировок восстановлена из JSON.');
     },
     [showToast]
@@ -256,7 +268,7 @@ export function App() {
       ...prev,
       entries: [],
     }));
-    setDraft(buildFreshDraft());
+    setDraft(buildFreshDraft([]));
   }, []);
 
   const handleChangeWeightStep = useCallback((step: 1.25 | 2.5) => {

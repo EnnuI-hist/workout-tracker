@@ -37,6 +37,8 @@ export interface WorkoutEntry {
   id: string;
   date: string; // YYYY-MM-DD
   createdAt?: number;
+  bodyWeight?: number;
+  duration?: number;
   exercises: ExerciseEntry[];
   notes?: string;
 }
@@ -59,6 +61,8 @@ export interface DraftExercise {
 export interface WorkoutDraftState {
   date: string;
   notes: string;
+  bodyWeight?: string;
+  duration?: string;
   exercises: DraftExercise[];
   textMode: boolean;
   rawText: string;

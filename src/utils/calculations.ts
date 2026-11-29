@@ -83,6 +83,10 @@ export function formatSetsCompact(sets: SetEntry[]): string {
 
 export function formatEntryAsText(entry: WorkoutEntry): string {
   const lines: string[] = [`📅 ${formatFullDate(entry.date)}`];
+  const metaParts: string[] = [];
+  if (entry.bodyWeight !== undefined) metaParts.push(`⚖️ Вес: ${formatNum(entry.bodyWeight)} кг`);
+  if (entry.duration !== undefined) metaParts.push(`⏱ Время: ${entry.duration} мин`);
+  if (metaParts.length > 0) lines.push(metaParts.join(' · '));
   if (entry.notes) lines.push(`📝 ${entry.notes}`);
   lines.push('');
   for (const ex of entry.exercises) {
@@ -90,6 +94,16 @@ export function formatEntryAsText(entry: WorkoutEntry): string {
     lines.push(`${ex.name} — ${formatSetsCompact(ex.sets)}`);
   }
   return lines.join('\n');
+}
+
+export function findLastBodyWeight(entries: WorkoutEntry[]): number | undefined {
+  const sorted = sortEntriesNewestFirst(entries);
+  for (const entry of sorted) {
+    if (entry.bodyWeight !== undefined && entry.bodyWeight > 0) {
+      return entry.bodyWeight;
+    }
+  }
+  return undefined;
 }
 
 /* ─── 1RM (Epley) ─── */
@@ -356,12 +370,36 @@ export function getAllPRs(entries: WorkoutEntry[]): ExercisePR[] {
     .sort((a, b) => b.best1RM - a.best1RM || b.maxReps - a.maxReps);
 }
 
-/* ─── Summary KPIs ─── */
+/* ─── Summary KPIs & Body Weight series ─── */
+
+export interface BodyWeightPoint {
+  date: string;
+  label: string;
+  bodyWeight: number;
+  duration?: number;
+}
+
+export function getBodyWeightSeries(entries: WorkoutEntry[]): BodyWeightPoint[] {
+  const chronological = sortEntriesChronological(entries);
+  const points: BodyWeightPoint[] = [];
+  for (const entry of chronological) {
+    if (entry.bodyWeight === undefined || entry.bodyWeight <= 0) continue;
+    points.push({
+      date: entry.date,
+      label: formatShortDate(entry.date),
+      bodyWeight: entry.bodyWeight,
+      duration: entry.duration,
+    });
+  }
+  return points;
+}
 
 export interface AnalyticsSummary {
   total: number;
   avgPerWeek: number;
   monthTonnage: number;
+  avgDuration: number | null;
+  latestBodyWeight: number | null;
 }
 
 export function computeAnalyticsSummary(entries: WorkoutEntry[], todayISO: string): AnalyticsSummary | null {
@@ -378,10 +416,22 @@ export function computeAnalyticsSummary(entries: WorkoutEntry[], todayISO: strin
     .filter((e) => e.date >= isoThirty)
     .reduce((t, e) => t + entryTonnage(e), 0);
 
+  const durations = entries
+    .map((e) => e.duration)
+    .filter((d): d is number => d !== undefined && d > 0);
+  const avgDuration =
+    durations.length > 0
+      ? Math.round(durations.reduce((sum, d) => sum + d, 0) / durations.length)
+      : null;
+
+  const latestBodyWeight = findLastBodyWeight(entries) ?? null;
+
   return {
     total: entries.length,
     avgPerWeek: Math.round(avg * 10) / 10,
     monthTonnage: Math.round(monthTonnage),
+    avgDuration,
+    latestBodyWeight,
   };
 }
 
