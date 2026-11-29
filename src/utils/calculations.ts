@@ -94,6 +94,16 @@ export function isCompletedSet(s: SetEntry): boolean {
 }
 
 export function formatSetsCompact(sets: SetEntry[]): string {
+  if (sets.length === 0) return '';
+  const firstWeight = sets[0].weight;
+  const allSameWeight = sets.every((s) => s.weight === firstWeight);
+  if (allSameWeight) {
+    const repsList = sets.map((s) => s.reps).join(', ');
+    if (firstWeight > 0) {
+      return `${formatNum(firstWeight)} кг: ${repsList}`;
+    }
+    return `Свой вес: ${repsList}`;
+  }
   return sets.map((s) => `${s.weight}×${s.reps}`).join(', ');
 }
 
@@ -213,11 +223,13 @@ export function findPreviousPerformance(
 
 export function createDraftExercises(
   program: ProgramExercise[],
-  _entries: WorkoutEntry[] = []
+  entries: WorkoutEntry[] = []
 ): DraftExercise[] {
   return program
     .filter((p) => p.name.trim().length > 0)
     .map((p) => {
+      const prev = findPreviousPerformance(entries, p.name);
+      const prevWeight = prev?.find((s) => s.weight > 0)?.weight;
       const sets = Array.from({ length: p.targetSets }, () => ({
         weight: '',
         reps: '',
@@ -227,6 +239,7 @@ export function createDraftExercises(
       return {
         id: generateId(),
         name: p.name,
+        weight: prevWeight !== undefined ? String(prevWeight) : '',
         category: normalizeCategory(p.category),
         targetRepMin: minReps,
         targetRepMax: maxReps,

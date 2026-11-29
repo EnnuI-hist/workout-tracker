@@ -68,9 +68,14 @@ export function App() {
             !ex.isCustom && ex.targetRepMin === undefined
               ? programByName.get(ex.name.trim().toLowerCase())
               : undefined;
+          const legacyWeight =
+            ex.weight !== undefined
+              ? ex.weight
+              : ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '';
           return {
             ...ex,
             id: ex.id || generateId(),
+            weight: legacyWeight,
             category: ex.category ?? prog?.category,
             targetRepMin: ex.targetRepMin ?? prog?.targetRepMin,
             targetRepMax: ex.targetRepMax ?? prog?.targetRepMax,

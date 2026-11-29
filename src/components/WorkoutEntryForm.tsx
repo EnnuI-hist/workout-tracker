@@ -206,15 +206,23 @@ function InlineTargetInputs({
   );
 }
 
-function parseDraftSets(sets: Array<{ weight: string; reps: string }>): SetEntry[] {
+function parseExerciseWeight(ex: DraftExercise): number {
+  const raw = (ex.weight ?? ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '')
+    .trim()
+    .replace(',', '.');
+  if (raw === '') return 0;
+  const parsed = parseFloat(raw);
+  if (Number.isNaN(parsed) || parsed < 0) return 0;
+  return Math.round(parsed * 100) / 100;
+}
+
+function parseDraftSets(ex: DraftExercise): SetEntry[] {
+  const weight = parseExerciseWeight(ex);
   const result: SetEntry[] = [];
-  for (const s of sets) {
+  for (const s of ex.sets) {
     const reps = parseInt(s.reps.trim(), 10);
     if (Number.isNaN(reps) || reps <= 0) continue;
-    const rawW = s.weight.trim().replace(',', '.');
-    const weight = rawW === '' ? 0 : parseFloat(rawW);
-    if (Number.isNaN(weight) || weight < 0) continue;
-    result.push({ weight: Math.round(weight * 100) / 100, reps });
+    result.push({ weight, reps });
   }
   return result;
 }
@@ -292,13 +300,13 @@ export function WorkoutEntryForm({
 
     for (const ex of draft.exercises) {
       const name = ex.name.trim();
-      const currentSets = parseDraftSets(ex.sets);
+      const currentSets = parseDraftSets(ex);
       if (name && currentSets.length > 0) {
         filledExercises++;
         completedSets += currentSets.length;
-        for (const s of currentSets) {
-          totalTonnage += s.weight * s.reps;
-        }
+        const exWeight = parseExerciseWeight(ex);
+        const totalReps = currentSets.reduce((sum, s) => sum + s.reps, 0);
+        totalTonnage += exWeight * totalReps;
       }
 
       if (name) {
@@ -307,8 +315,8 @@ export function WorkoutEntryForm({
         const dp = checkDoubleProgression(currentSets, progTarget);
         const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
         const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
-        const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
-        const alreadyRaised = prev !== undefined && currentSets.length > 0 && currMaxW > prevMaxW;
+        const currW = parseExerciseWeight(ex);
+        const alreadyRaised = prev !== undefined && (ex.weight ?? '').trim() !== '' && currW > prevMaxW;
 
         if (dp.shouldIncrease) {
           progressionHints.push({ name, source: 'current' });
@@ -333,13 +341,26 @@ export function WorkoutEntryForm({
 
   /* ─── Handlers ─── */
 
-  const updateSet = (exIdx: number, setIdx: number, field: 'weight' | 'reps', value: string) => {
+  const updateSetReps = (exIdx: number, setIdx: number, reps: string) => {
+    const cleanReps = reps.replace(/\D/g, '');
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
         i === exIdx
-          ? { ...ex, sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, [field]: value } : s)) }
+          ? {
+              ...ex,
+              sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, reps: cleanReps } : s)),
+            }
           : ex
+      ),
+    }));
+  };
+
+  const updateExerciseWeight = (exIdx: number, weight: string) => {
+    onChangeDraft((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex, i) =>
+        i === exIdx ? { ...ex, weight } : ex
       ),
     }));
   };
@@ -360,13 +381,7 @@ export function WorkoutEntryForm({
         i === exIdx
           ? {
               ...ex,
-              sets: [
-                ...ex.sets,
-                {
-                  weight: ex.sets[ex.sets.length - 1]?.weight ?? '',
-                  reps: '',
-                },
-              ],
+              sets: [...ex.sets, { weight: '', reps: '' }],
             }
           : ex
       ),
@@ -386,26 +401,15 @@ export function WorkoutEntryForm({
 
   const handleSetsCountChange = (
     exIdx: number,
-    exerciseName: string,
     targetCount: number
   ) => {
     const desired = Math.min(20, Math.max(1, targetCount));
     const currentSets = draft.exercises[exIdx]?.sets ?? [];
-    const prevPerf = exerciseName.trim()
-      ? previousMap.get(exerciseName.trim().toLowerCase())
-      : undefined;
     const nextSets = [...currentSets];
 
     if (desired > nextSets.length) {
       while (nextSets.length < desired) {
-        const lastWeight =
-          nextSets[nextSets.length - 1]?.weight ??
-          (prevPerf?.[nextSets.length]?.weight !== undefined
-            ? String(prevPerf[nextSets.length].weight)
-            : prevPerf?.[prevPerf.length - 1]?.weight !== undefined
-            ? String(prevPerf[prevPerf.length - 1].weight)
-            : '');
-        nextSets.push({ weight: lastWeight, reps: '' });
+        nextSets.push({ weight: '', reps: '' });
       }
     } else if (desired < nextSets.length) {
       for (let idx = nextSets.length - 1; idx >= 0 && nextSets.length > desired; idx--) {
@@ -424,17 +428,22 @@ export function WorkoutEntryForm({
 
   const handleAddSelectedFromCatalog = (selected: CatalogExercise[]) => {
     if (selected.length === 0) return;
-    const toAdd: DraftExercise[] = selected.map((item) => ({
-      id: generateId(),
-      name: item.name,
-      category: item.category,
-      targetRepMin: item.targetRepMin,
-      targetRepMax: item.targetRepMax,
-      sets: Array.from({ length: item.targetSets }, () => ({
-        weight: '',
-        reps: '',
-      })),
-    }));
+    const toAdd: DraftExercise[] = selected.map((item) => {
+      const prevPerf = previousMap.get(item.name.trim().toLowerCase());
+      const prevWeight = prevPerf?.find((s) => s.weight > 0)?.weight;
+      return {
+        id: generateId(),
+        name: item.name,
+        weight: prevWeight !== undefined ? String(prevWeight) : '',
+        category: item.category,
+        targetRepMin: item.targetRepMin,
+        targetRepMax: item.targetRepMax,
+        sets: Array.from({ length: item.targetSets }, () => ({
+          weight: '',
+          reps: '',
+        })),
+      };
+    });
     onChangeDraft((prev) => ({
       ...prev,
       exercises: [...prev.exercises, ...toAdd],
@@ -494,14 +503,16 @@ export function WorkoutEntryForm({
   };
 
   const applyPreviousToRow = (exIdx: number, prevSets: SetEntry[]) => {
+    const prevWeight = prevSets.find((s) => s.weight > 0)?.weight;
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
         i === exIdx
           ? {
               ...ex,
+              weight: prevWeight !== undefined ? String(prevWeight) : ex.weight ?? '',
               sets: prevSets.map((s) => ({
-                weight: String(s.weight),
+                weight: '',
                 reps: String(s.reps),
               })),
             }
@@ -520,13 +531,19 @@ export function WorkoutEntryForm({
       ...prev,
       exercises: prev.exercises.map((ex, i) => {
         if (i !== exIdx) return ex;
+        const prevPerf = ex.name.trim()
+          ? previousMap.get(ex.name.trim().toLowerCase())
+          : undefined;
+        const fallbackWeight = prevPerf?.find((s) => s.weight > 0)?.weight;
+        const curStr = (ex.weight ?? '').trim().replace(',', '.');
+        const parsedCur = curStr !== '' ? parseFloat(curStr) : NaN;
+        const base = !Number.isNaN(parsedCur)
+          ? parsedCur
+          : fallbackWeight ?? 0;
+        const next = Math.round((base + weightStep) * 100) / 100;
         return {
           ...ex,
-          sets: ex.sets.map((s) => {
-            const cur = parseFloat(s.weight.replace(',', '.'));
-            const next = Number.isNaN(cur) ? weightStep : Math.round((cur + weightStep) * 100) / 100;
-            return { ...s, weight: String(next) };
-          }),
+          weight: String(next),
         };
       }),
     }));
@@ -539,11 +556,18 @@ export function WorkoutEntryForm({
       exercises: prev.exercises.map((ex) => {
         const prevSets = findPreviousPerformance(entries, ex.name);
         if (!prevSets || prevSets.length === 0) return ex;
-        if (parseDraftSets(ex.sets).length > 0) return ex;
+        if (parseDraftSets(ex).length > 0) return ex;
+        const prevWeight = prevSets.find((s) => s.weight > 0)?.weight;
         return {
           ...ex,
+          weight:
+            (ex.weight ?? '').trim() !== ''
+              ? ex.weight
+              : prevWeight !== undefined
+              ? String(prevWeight)
+              : '',
           sets: prevSets.map((s) => ({
-            weight: String(s.weight),
+            weight: '',
             reps: String(s.reps),
           })),
         };
@@ -574,7 +598,7 @@ export function WorkoutEntryForm({
     const exercises: ExerciseEntry[] = draft.exercises
       .map((ex) => ({
         name: ex.name.trim(),
-        sets: parseDraftSets(ex.sets),
+        sets: parseDraftSets(ex),
       }))
       .filter((ex) => ex.name.length > 0 && ex.sets.length > 0);
 
@@ -813,14 +837,19 @@ export function WorkoutEntryForm({
                       ? String(repMax)
                       : 'повт';
 
-                  const currentSets = parseDraftSets(ex.sets);
+                  const currentSets = parseDraftSets(ex);
+                  const prevWeight = prev?.find((s) => s.weight > 0)?.weight;
+                  const exWeightValue =
+                    ex.weight !== undefined
+                      ? ex.weight
+                      : ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '';
                   const dp = checkDoubleProgression(currentSets, progTarget);
                   const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
 
                   const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
-                  const currMaxW = currentSets.length > 0 ? Math.max(...currentSets.map((s) => s.weight)) : 0;
+                  const currW = parseExerciseWeight(ex);
                   const alreadyRaisedWeight =
-                    prev !== undefined && currentSets.length > 0 && currMaxW > prevMaxW;
+                    prev !== undefined && exWeightValue.trim() !== '' && currW > prevMaxW;
 
                   const showBadge =
                     dp.shouldIncrease || Boolean(dpPrev?.shouldIncrease && !alreadyRaisedWeight);
@@ -905,57 +934,79 @@ export function WorkoutEntryForm({
                           </div>
                         </div>
 
-                        {/* Interactive Category Pill + Target Range Pill */}
-                        <div className="flex flex-wrap items-center gap-1.5 pl-5">
-                          <label
-                            title="Нажмите, чтобы выбрать категорию"
-                            className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer transition ${accent.pill}`}
-                          >
-                            <span className={`w-1.5 h-1.5 rounded-full ${accent.dot} shrink-0`} />
-                            <span>{accent.label}</span>
-                            <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
-                            <select
-                              value={currentCategory}
-                              onChange={(e) =>
-                                handleCategoryChange(
-                                  exIdx,
-                                  e.target.value as ExerciseCategory
-                                )
-                              }
-                              aria-label={`Категория для ${ex.name || 'упражнения'}`}
-                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer bg-[#111827] text-slate-100"
+                        {/* Interactive Category Pill + Target Range Pill + Working Weight */}
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 pl-5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <label
+                              title="Нажмите, чтобы выбрать категорию"
+                              className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer transition ${accent.pill}`}
                             >
-                              {EXERCISE_CATEGORIES.map((cat) => (
-                                <option
-                                  key={cat}
-                                  value={cat}
-                                  className="bg-[#111827] text-slate-100"
-                                >
-                                  {cat}
-                                </option>
-                              ))}
-                            </select>
+                              <span className={`w-1.5 h-1.5 rounded-full ${accent.dot} shrink-0`} />
+                              <span>{accent.label}</span>
+                              <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                              <select
+                                value={currentCategory}
+                                onChange={(e) =>
+                                  handleCategoryChange(
+                                    exIdx,
+                                    e.target.value as ExerciseCategory
+                                  )
+                                }
+                                aria-label={`Категория для ${ex.name || 'упражнения'}`}
+                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer bg-[#111827] text-slate-100"
+                              >
+                                {EXERCISE_CATEGORIES.map((cat) => (
+                                  <option
+                                    key={cat}
+                                    value={cat}
+                                    className="bg-[#111827] text-slate-100"
+                                  >
+                                    {cat}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <InlineTargetInputs
+                              setsCount={ex.sets.length}
+                              minReps={repMin}
+                              maxReps={repMax}
+                              exerciseName={ex.name}
+                              allowEmptyRange={true}
+                              onChangeSetsCount={(nextSets) =>
+                                handleSetsCountChange(exIdx, nextSets)
+                              }
+                              onChangeRange={(nextMin, nextMax) =>
+                                handleRangeChange(exIdx, nextMin, nextMax)
+                              }
+                            />
+                          </div>
+
+                          <label
+                            title="Рабочий вес для всех подходов (кг)"
+                            className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#0b0f19] border border-white/15 focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-500/40 shrink-0 transition"
+                          >
+                            <span className="text-[10px] font-medium text-slate-400 select-none">
+                              Вес:
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              value={exWeightValue}
+                              onChange={(e) => updateExerciseWeight(exIdx, e.target.value)}
+                              placeholder={
+                                prevWeight !== undefined ? String(prevWeight) : '0'
+                              }
+                              aria-label={`${ex.name || 'Упражнение'}, рабочий вес (кг)`}
+                              className="w-12 bg-transparent text-center text-xs font-bold text-white placeholder:text-slate-500 outline-none tabular-nums"
+                            />
+                            <span className="text-[10px] text-slate-500 select-none">кг</span>
                           </label>
-                          <InlineTargetInputs
-                            setsCount={ex.sets.length}
-                            minReps={repMin}
-                            maxReps={repMax}
-                            exerciseName={ex.name}
-                            allowEmptyRange={true}
-                            onChangeSetsCount={(nextSets) =>
-                              handleSetsCountChange(exIdx, ex.name, nextSets)
-                            }
-                            onChangeRange={(nextMin, nextMax) =>
-                              handleRangeChange(exIdx, nextMin, nextMax)
-                            }
-                          />
                         </div>
                       </div>
 
-                      {/* Middle: Compact contrast set pills [kg × reps] + circular '+' */}
+                      {/* Middle: Reps-only set pills + circular '+' */}
                       <div className="flex flex-wrap items-center gap-1.5">
                         {ex.sets.map((s, sIdx) => {
-                          const prevSet = prev?.[sIdx] ?? prev?.[prev.length - 1];
                           const hasReps = (parseInt(s.reps.trim(), 10) || 0) > 0;
 
                           const cellClasses = isAutofilled
@@ -975,24 +1026,12 @@ export function WorkoutEntryForm({
                               >
                                 <input
                                   type="text"
-                                  inputMode="decimal"
-                                  value={s.weight}
-                                  onChange={(e) => updateSet(exIdx, sIdx, 'weight', e.target.value)}
-                                  placeholder={prevSet ? String(prevSet.weight) : 'кг'}
-                                  aria-label={`${ex.name || 'Упражнение'}, подход ${sIdx + 1}, вес`}
-                                  className="w-[46px] h-full px-1 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-500"
-                                />
-                                <span className="text-[11px] font-semibold text-slate-500 select-none">
-                                  ×
-                                </span>
-                                <input
-                                  type="text"
                                   inputMode="numeric"
                                   value={s.reps}
-                                  onChange={(e) => updateSet(exIdx, sIdx, 'reps', e.target.value)}
+                                  onChange={(e) => updateSetReps(exIdx, sIdx, e.target.value)}
                                   placeholder={repsPlaceholder}
                                   aria-label={`${ex.name || 'Упражнение'}, подход ${sIdx + 1}, повторения`}
-                                  className="w-[40px] h-full px-1 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-500"
+                                  className="w-[56px] h-full px-1.5 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-500"
                                 />
                               </div>
 

@@ -51,6 +51,7 @@ export interface DraftSet {
 export interface DraftExercise {
   id?: string;
   name: string;
+  weight?: string;
   isCustom?: boolean;
   category?: ExerciseCategory;
   targetRepMin?: number;
