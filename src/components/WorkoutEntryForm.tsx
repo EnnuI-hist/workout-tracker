@@ -51,6 +51,7 @@ import { ExercisePickerModal } from './ExercisePickerModal.tsx';
 
 interface WorkoutEntryFormProps {
   program: ProgramExercise[];
+  activeProgramName?: string;
   catalogExercises: CatalogExercise[];
   entries: WorkoutEntry[];
   weightStep: 1.25 | 2.5;
@@ -246,6 +247,7 @@ function buildProgressionTarget(ex: DraftExercise): ProgramExercise | undefined 
 
 export function WorkoutEntryForm({
   program,
+  activeProgramName,
   catalogExercises,
   entries,
   weightStep,
@@ -762,7 +764,9 @@ export function WorkoutEntryForm({
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             {program.length > 0
-              ? `Активная программа · ${program.length} упр.`
+              ? `Активная программа${activeProgramName ? `: ${activeProgramName}` : ''} · ${program.length} упр.`
+              : activeProgramName
+              ? `Активная программа: ${activeProgramName} (пока без упражнений)`
               : 'Свободная запись · выберите или создайте программу в «Программа / JSON»'}
           </p>
         </div>

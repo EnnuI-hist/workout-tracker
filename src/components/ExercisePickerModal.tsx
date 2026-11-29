@@ -18,6 +18,17 @@ interface ExercisePickerModalProps {
   onAddSelected: (selected: CatalogExercise[]) => void;
   onCreateCatalogExercise: (exercise: CatalogExercise) => void;
   onNotify: (message: string) => void;
+  title?: string;
+  subtitle?: string;
+  confirmLabel?: string;
+  alreadyAddedLabel?: string;
+  allowTargetCustomization?: boolean;
+}
+
+interface TargetDraft {
+  sets: string;
+  min: string;
+  max: string;
 }
 
 export function ExercisePickerModal({
@@ -28,10 +39,16 @@ export function ExercisePickerModal({
   onAddSelected,
   onCreateCatalogExercise,
   onNotify,
+  title = 'Выбрать из базы упражнений',
+  subtitle = 'Отметьте одно или несколько упражнений для текущей тренировки',
+  confirmLabel = 'Добавить в тренировку',
+  alreadyAddedLabel = 'уже в тренировке',
+  allowTargetCustomization = false,
 }: ExercisePickerModalProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<ExerciseCategory | 'Все'>('Все');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [customTargets, setCustomTargets] = useState<Record<string, TargetDraft>>({});
 
   // Inline create form state
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -57,13 +74,43 @@ export function ExercisePickerModal({
 
   if (!isOpen) return null;
 
-  const toggleSelection = (id: string) => {
+  const toggleSelection = (ex: CatalogExercise) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(ex.id)) {
+        next.delete(ex.id);
+      } else {
+        next.add(ex.id);
+        if (allowTargetCustomization) {
+          setCustomTargets((curr) =>
+            curr[ex.id]
+              ? curr
+              : {
+                  ...curr,
+                  [ex.id]: {
+                    sets: String(ex.targetSets),
+                    min: String(ex.targetRepMin),
+                    max: String(ex.targetRepMax),
+                  },
+                }
+          );
+        }
+      }
       return next;
     });
+  };
+
+  const updateCustomTarget = (id: string, field: keyof TargetDraft, value: string) => {
+    const clean = value.replace(/\D/g, '');
+    setCustomTargets((prev) => ({
+      ...prev,
+      [id]: {
+        sets: prev[id]?.sets ?? '3',
+        min: prev[id]?.min ?? '6',
+        max: prev[id]?.max ?? '12',
+        [field]: clean,
+      },
+    }));
   };
 
   const handleOpenCreateForm = (prefillName = '') => {
@@ -113,6 +160,16 @@ export function ExercisePickerModal({
 
     onCreateCatalogExercise(created);
     setSelectedIds((prev) => new Set(prev).add(created.id));
+    if (allowTargetCustomization) {
+      setCustomTargets((prev) => ({
+        ...prev,
+        [created.id]: {
+          sets: String(created.targetSets),
+          min: String(created.targetRepMin),
+          max: String(created.targetRepMax),
+        },
+      }));
+    }
     setShowCreateForm(false);
     setNewName('');
     setNewSets('3');
@@ -122,10 +179,25 @@ export function ExercisePickerModal({
   };
 
   const handleConfirmAdd = () => {
-    const chosen = catalogExercises.filter((ex) => selectedIds.has(ex.id));
+    const chosen = catalogExercises
+      .filter((ex) => selectedIds.has(ex.id))
+      .map((ex) => {
+        if (!allowTargetCustomization) return ex;
+        const t = customTargets[ex.id];
+        if (!t) return ex;
+        const targetSets = Math.max(1, Math.min(20, parseInt(t.sets, 10) || ex.targetSets));
+        const targetRepMin = Math.max(1, Math.min(999, parseInt(t.min, 10) || ex.targetRepMin));
+        const parsedMax = parseInt(t.max, 10);
+        const targetRepMax = Math.max(
+          targetRepMin,
+          Math.min(999, Number.isNaN(parsedMax) ? Math.max(targetRepMin, ex.targetRepMax) : parsedMax)
+        );
+        return { ...ex, targetSets, targetRepMin, targetRepMax };
+      });
     if (chosen.length === 0) return;
     onAddSelected(chosen);
     setSelectedIds(new Set());
+    setCustomTargets({});
     setSearchQuery('');
     setShowCreateForm(false);
     onClose();
@@ -133,13 +205,14 @@ export function ExercisePickerModal({
 
   const handleCloseModal = () => {
     setSelectedIds(new Set());
+    setCustomTargets({});
     setSearchQuery('');
     setShowCreateForm(false);
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
       <div className="w-full sm:max-w-2xl bg-[#111827] border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
@@ -149,10 +222,10 @@ export function ExercisePickerModal({
             </div>
             <div>
               <h3 className="text-base font-bold text-white leading-tight">
-                Выбрать из базы упражнений
+                {title}
               </h3>
               <p className="text-[11px] text-slate-400">
-                Отметьте одно или несколько упражнений для текущей тренировки
+                {subtitle}
               </p>
             </div>
           </div>
@@ -359,13 +432,21 @@ export function ExercisePickerModal({
               const accent = getCategoryStyle(ex.category);
               const isSelected = selectedIds.has(ex.id);
               const alreadyAdded = existingNameSet.has(ex.name.trim().toLowerCase());
+              const draftTarget = customTargets[ex.id];
 
               return (
-                <button
+                <div
                   key={ex.id}
-                  type="button"
-                  onClick={() => toggleSelection(ex.id)}
-                  className={`w-full text-left rounded-xl border border-l-4 ${accent.borderLeft} px-3.5 py-2.5 flex items-center justify-between gap-3 transition ${
+                  onClick={() => toggleSelection(ex)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleSelection(ex);
+                    }
+                  }}
+                  className={`w-full text-left rounded-xl border border-l-4 ${accent.borderLeft} px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 cursor-pointer transition ${
                     isSelected
                       ? 'bg-blue-500/15 border-blue-400/55 shadow-sm'
                       : 'bg-[#0b0f19] border-white/10 hover:border-white/25 hover:bg-[#131b2b]'
@@ -389,7 +470,7 @@ export function ExercisePickerModal({
                         </span>
                         {alreadyAdded && (
                           <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 border border-white/10 text-slate-400">
-                            уже в тренировке
+                            {alreadyAddedLabel}
                           </span>
                         )}
                       </div>
@@ -406,7 +487,46 @@ export function ExercisePickerModal({
                       </div>
                     </div>
                   </div>
-                </button>
+
+                  {allowTargetCustomization && isSelected && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1.5 pl-8 sm:pl-0 shrink-0"
+                    >
+                      <span className="text-[10px] text-slate-400">Цель:</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={draftTarget?.sets ?? String(ex.targetSets)}
+                        onChange={(e) => updateCustomTarget(ex.id, 'sets', e.target.value)}
+                        title="Подходы"
+                        aria-label={`Подходы для ${ex.name}`}
+                        className="w-8 h-7 rounded-lg bg-[#111827] border border-white/15 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+                      />
+                      <span className="text-[11px] text-slate-500">×</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={draftTarget?.min ?? String(ex.targetRepMin)}
+                        onChange={(e) => updateCustomTarget(ex.id, 'min', e.target.value)}
+                        title="От повторений"
+                        aria-label={`От повторений для ${ex.name}`}
+                        className="w-9 h-7 rounded-lg bg-[#111827] border border-white/15 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+                      />
+                      <span className="text-[11px] text-slate-500">–</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={draftTarget?.max ?? String(ex.targetRepMax)}
+                        onChange={(e) => updateCustomTarget(ex.id, 'max', e.target.value)}
+                        title="До повторений"
+                        aria-label={`До повторений для ${ex.name}`}
+                        className="w-9 h-7 rounded-lg bg-[#111827] border border-white/15 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400"
+                      />
+                      <span className="text-[10px] text-slate-400">повт.</span>
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
@@ -434,7 +554,7 @@ export function ExercisePickerModal({
             >
               <Plus className="w-4 h-4" />
               <span>
-                Добавить в тренировку{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+                {confirmLabel}{selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
               </span>
             </button>
           </div>

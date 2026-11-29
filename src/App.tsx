@@ -160,9 +160,10 @@ export function App() {
     [db.programs]
   );
 
-  const handleCreateProgram = useCallback((name: string) => {
+  const handleCreateProgram = useCallback((name: string): string => {
+    const newId = generateId();
     const newProg: WorkoutProgram = {
-      id: generateId(),
+      id: newId,
       name: name.trim() || 'Новая программа',
       exercises: [],
     };
@@ -172,6 +173,7 @@ export function App() {
       activeProgramId: newProg.id,
       program: [],
     }));
+    return newId;
   }, []);
 
   const handleRenameProgram = useCallback((programId: string, name: string) => {
@@ -200,67 +202,57 @@ export function App() {
     [db.activeProgramId, db.programs]
   );
 
-  const handleUpdateProgram = useCallback(
-    (nextExercises: ProgramExercise[]) => {
-      const currentActiveId = db.activeProgramId ?? db.programs[0]?.id ?? null;
-
-      if (!currentActiveId) {
-        const created: WorkoutProgram = {
-          id: generateId(),
-          name: 'Моя программа',
-          exercises: nextExercises,
-        };
-        setDb((prev) => ({
-          ...prev,
-          programs: [created],
-          activeProgramId: created.id,
-          program: nextExercises,
-        }));
-      } else {
-        setDb((prev) => ({
-          ...prev,
-          programs: prev.programs.map((p) =>
-            p.id === currentActiveId ? { ...p, exercises: nextExercises } : p
-          ),
-          activeProgramId: currentActiveId,
-          program: nextExercises,
-        }));
-      }
+  const handleUpdateProgramExercises = useCallback(
+    (programId: string, nextExercises: ProgramExercise[]) => {
+      setDb((prev) => ({
+        ...prev,
+        programs: prev.programs.map((p) =>
+          p.id === programId ? { ...p, exercises: nextExercises } : p
+        ),
+        program: prev.activeProgramId === programId ? nextExercises : prev.program,
+      }));
     },
-    [db.activeProgramId, db.programs]
+    []
   );
 
-  const handleResetProgram = useCallback(() => {
+  const handleResetProgram = useCallback((): string => {
     const defaultExercises = DEFAULT_PROGRAM.map((p) => ({ ...p }));
-    const defaultName = 'Full-Body (13 упр.)';
-    const existingDefault = db.programs.find(
-      (p) => p.name.trim().toLowerCase() === defaultName.toLowerCase()
-    );
+    const defaultName = 'Full-Body';
+    const existingDefault = db.programs.find((p) => {
+      const n = p.name.trim().toLowerCase();
+      return n === 'full-body' || n === 'full-body (13 упр.)';
+    });
 
     if (existingDefault) {
       setDb((prev) => ({
         ...prev,
         programs: prev.programs.map((p) =>
-          p.id === existingDefault.id ? { ...p, exercises: defaultExercises } : p
+          p.id === existingDefault.id
+            ? { ...p, name: defaultName, exercises: defaultExercises }
+            : p
         ),
         activeProgramId: existingDefault.id,
         program: defaultExercises,
       }));
-    } else {
-      const created: WorkoutProgram = {
-        id: generateId(),
-        name: defaultName,
-        exercises: defaultExercises,
-      };
-      setDb((prev) => ({
-        ...prev,
-        programs: [...prev.programs, created],
-        activeProgramId: created.id,
-        program: defaultExercises,
-      }));
+      showToast('Загружена базовая программа «Full-Body» (13 упр.).');
+      return existingDefault.id;
     }
 
-    showToast('Загружена базовая программа (13 упр. Full-Body).');
+    const createdId = generateId();
+    const created: WorkoutProgram = {
+      id: createdId,
+      name: defaultName,
+      exercises: defaultExercises,
+    };
+    setDb((prev) => ({
+      ...prev,
+      programs: [...prev.programs, created],
+      activeProgramId: created.id,
+      program: defaultExercises,
+    }));
+
+    showToast('Загружена базовая программа «Full-Body» (13 упр.).');
+    return createdId;
   }, [db.programs, showToast]);
 
   const handleClearEntries = useCallback(() => {
@@ -319,6 +311,10 @@ export function App() {
     });
     showToast('Упражнения из программы добавлены в базу.');
   }, [showToast]);
+
+  const activeProgramName =
+    db.programs.find((p) => p.id === db.activeProgramId)?.name ??
+    db.programs[0]?.name;
 
   /* ─── Nav ─── */
 
@@ -406,6 +402,7 @@ export function App() {
         {activeTab === 'entry' && (
           <WorkoutEntryForm
             program={db.program}
+            activeProgramName={activeProgramName}
             catalogExercises={db.exercises}
             entries={db.entries}
             weightStep={db.settings.weightStep}
@@ -494,7 +491,8 @@ export function App() {
         onCreateProgram={handleCreateProgram}
         onRenameProgram={handleRenameProgram}
         onDeleteProgram={handleDeleteProgram}
-        onUpdateProgram={handleUpdateProgram}
+        onUpdateProgramExercises={handleUpdateProgramExercises}
+        onCreateCatalogExercise={handleAddCatalogExercise}
         onResetProgram={handleResetProgram}
         onClearEntries={handleClearEntries}
         onChangeWeightStep={handleChangeWeightStep}

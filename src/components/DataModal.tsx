@@ -1,9 +1,13 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
   ChevronDown,
   ChevronUp,
   Database,
   Download,
+  Edit3,
   FolderPlus,
   Plus,
   RefreshCw,
@@ -12,9 +16,16 @@ import {
   X,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import type { AppDatabase, ExerciseCategory, ProgramExercise } from '../types/workout.ts';
+import type {
+  AppDatabase,
+  CatalogExercise,
+  ExerciseCategory,
+  ProgramExercise,
+  WorkoutProgram,
+} from '../types/workout.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle, normalizeCategory } from '../utils/categories.ts';
 import { exportJson, parseImportedJson } from '../utils/storage.ts';
+import { ExercisePickerModal } from './ExercisePickerModal.tsx';
 
 interface DataModalProps {
   isOpen: boolean;
@@ -22,11 +33,12 @@ interface DataModalProps {
   db: AppDatabase;
   onImportDatabase: (nextDb: AppDatabase) => void;
   onSelectProgram: (programId: string) => void;
-  onCreateProgram: (name: string) => void;
+  onCreateProgram: (name: string) => string;
   onRenameProgram: (programId: string, name: string) => void;
   onDeleteProgram: (programId: string) => void;
-  onUpdateProgram: (nextProgram: ProgramExercise[]) => void;
-  onResetProgram: () => void;
+  onUpdateProgramExercises: (programId: string, nextExercises: ProgramExercise[]) => void;
+  onCreateCatalogExercise: (exercise: CatalogExercise) => void;
+  onResetProgram: () => string;
   onClearEntries: () => void;
   onChangeWeightStep: (step: 1.25 | 2.5) => void;
 }
@@ -57,7 +69,7 @@ function NumericField({
         e.target.select();
       }}
       onChange={(e) => {
-        const raw = e.target.value;
+        const raw = e.target.value.replace(/\D/g, '');
         setDraft(raw);
         const parsed = parseInt(raw, 10);
         if (!Number.isNaN(parsed) && parsed >= min && parsed <= max) {
@@ -73,7 +85,10 @@ function NumericField({
           setDraft(null);
         }
       }}
-      className="w-10 h-8 px-1 rounded-lg bg-[#111827] border border-slate-800 text-center text-xs text-white tabular-nums outline-none focus:border-blue-500"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur();
+      }}
+      className="w-9 h-7 px-1 rounded-lg bg-[#0b0f19] border border-white/10 text-center text-xs font-bold text-white tabular-nums outline-none focus:border-blue-400 transition"
     />
   );
 }
@@ -91,11 +106,11 @@ function CategorySelect({
   return (
     <label
       title="Выбрать категорию"
-      className={`relative inline-flex items-center gap-1 h-8 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer shrink-0 transition ${style.pill}`}
+      className={`relative inline-flex items-center gap-1 h-7 px-2 rounded-full border text-[10px] font-semibold cursor-pointer shrink-0 transition ${style.pill}`}
     >
       <span className={`w-1.5 h-1.5 rounded-full ${style.dot} shrink-0`} />
       <span>{style.label}</span>
-      <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+      <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as ExerciseCategory)}
@@ -121,7 +136,8 @@ export function DataModal({
   onCreateProgram,
   onRenameProgram,
   onDeleteProgram,
-  onUpdateProgram,
+  onUpdateProgramExercises,
+  onCreateCatalogExercise,
   onResetProgram,
   onClearEntries,
   onChangeWeightStep,
@@ -132,16 +148,28 @@ export function DataModal({
     text: string;
   } | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
-  const [showProgramEditor, setShowProgramEditor] = useState(true);
   const [newProgramName, setNewProgramName] = useState('');
-  const [newExerciseName, setNewExerciseName] = useState('');
-  const [newExerciseCategory, setNewExerciseCategory] = useState<ExerciseCategory>('Спина');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() =>
+    db.activeProgramId ? new Set([db.activeProgramId]) : new Set()
+  );
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [pickerProgramId, setPickerProgramId] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const activeProgram =
     db.programs.find((p) => p.id === db.activeProgramId) ?? db.programs[0] ?? null;
-  const exercises = activeProgram ? activeProgram.exercises : db.program;
+  const pickerProgram: WorkoutProgram | null =
+    pickerProgramId ? db.programs.find((p) => p.id === pickerProgramId) ?? null : null;
+
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   const handleFileSelected = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -167,54 +195,74 @@ export function DataModal({
 
   const handleCreateProgramClick = () => {
     const label = newProgramName.trim() || `Программа ${db.programs.length + 1}`;
-    onCreateProgram(label);
+    const createdId = onCreateProgram(label);
     setNewProgramName('');
-    setShowProgramEditor(true);
+    setExpandedIds((prev) => new Set(prev).add(createdId));
     setStatusMessage({
       type: 'success',
-      text: `Создана программа «${label}». Добавьте упражнения ниже.`,
+      text: `Создана программа «${label}». Добавьте упражнения внутрь карточки.`,
     });
   };
 
-  const updateProgramItem = (idx: number, patch: Partial<ProgramExercise>) => {
-    const next = exercises.map((p, i) => {
+  const updateProgramItem = (
+    prog: WorkoutProgram,
+    idx: number,
+    patch: Partial<ProgramExercise>
+  ) => {
+    const next = prog.exercises.map((p, i) => {
       if (i !== idx) return p;
       const merged = { ...p, ...patch };
       const targetRepMin = Math.max(1, merged.targetRepMin);
       const targetRepMax = Math.max(targetRepMin, merged.targetRepMax);
       return { ...merged, targetRepMin, targetRepMax };
     });
-    onUpdateProgram(next);
+    onUpdateProgramExercises(prog.id, next);
   };
 
-  const removeProgramItem = (idx: number) => {
-    onUpdateProgram(exercises.filter((_, i) => i !== idx));
+  const moveProgramItem = (prog: WorkoutProgram, idx: number, direction: -1 | 1) => {
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= prog.exercises.length) return;
+    const next = [...prog.exercises];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved);
+    onUpdateProgramExercises(prog.id, next);
   };
 
-  const addProgramItem = () => {
-    onUpdateProgram([
-      ...exercises,
-      {
-        name: newExerciseName.trim(),
-        category: newExerciseCategory,
-        targetSets: 3,
-        targetRepMin: 8,
-        targetRepMax: 12,
-      },
-    ]);
-    setNewExerciseName('');
+  const removeProgramItem = (prog: WorkoutProgram, idx: number) => {
+    onUpdateProgramExercises(
+      prog.id,
+      prog.exercises.filter((_, i) => i !== idx)
+    );
   };
 
-  const clearProgramExercises = () => {
-    onUpdateProgram([]);
+  const clearProgramExercises = (prog: WorkoutProgram) => {
+    onUpdateProgramExercises(prog.id, []);
+  };
+
+  const handleAddFromCatalogToProgram = (selected: CatalogExercise[]) => {
+    if (!pickerProgram || selected.length === 0) return;
+    const additions: ProgramExercise[] = selected.map((item) => ({
+      name: item.name,
+      category: item.category,
+      targetSets: item.targetSets,
+      targetRepMin: item.targetRepMin,
+      targetRepMax: item.targetRepMax,
+    }));
+    onUpdateProgramExercises(pickerProgram.id, [...pickerProgram.exercises, ...additions]);
+    setExpandedIds((prev) => new Set(prev).add(pickerProgram.id));
+    setStatusMessage({
+      type: 'success',
+      text: `В «${pickerProgram.name}» добавлено: ${additions.length} упр.`,
+    });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4">
-      <div className="w-full sm:max-w-xl bg-[#111827] border border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+      <div className="w-full sm:max-w-2xl bg-[#111827] border border-white/10 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-500/15 text-blue-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-blue-500/15 border border-blue-400/25 text-blue-400 flex items-center justify-center">
               <Database className="w-4 h-4" />
             </div>
             <h3 className="text-base font-bold text-white">Программа, данные и настройки</h3>
@@ -222,49 +270,58 @@ export function DataModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Закрыть настройки"
             className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
+        {/* Scrollable Modal Body */}
+        <div className="p-5 space-y-5 overflow-y-auto flex-1">
           {/* Current DB stats */}
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-[#0b0f19] border border-slate-800 p-3">
-              <p className="text-xs text-slate-400">Записей в журнале</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="rounded-xl bg-[#0f131a] border border-white/10 p-3">
+              <p className="text-[11px] text-slate-400">Тренировок</p>
+              <p className="text-lg sm:text-xl font-bold text-white tabular-nums mt-0.5">
                 {db.entries.length}
               </p>
             </div>
-            <div className="rounded-xl bg-[#0b0f19] border border-slate-800 p-3">
-              <p className="text-xs text-slate-400">Упражнений в активной</p>
-              <p className="text-xl font-bold text-white tabular-nums mt-0.5">
-                {exercises.length}
+            <div className="rounded-xl bg-[#0f131a] border border-white/10 p-3">
+              <p className="text-[11px] text-slate-400">Программ</p>
+              <p className="text-lg sm:text-xl font-bold text-white tabular-nums mt-0.5">
+                {db.programs.length}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#0f131a] border border-white/10 p-3">
+              <p className="text-[11px] text-slate-400">В активной</p>
+              <p className="text-lg sm:text-xl font-bold text-white tabular-nums mt-0.5">
+                {activeProgram ? activeProgram.exercises.length : 0}
               </p>
             </div>
           </div>
 
-          {/* Program section */}
+          {/* Program Manager Section */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Программы тренировок ({db.programs.length})
               </p>
-              {activeProgram && (
-                <button
-                  type="button"
-                  onClick={() => setShowProgramEditor((v) => !v)}
-                  className="text-xs font-semibold text-blue-400 hover:text-blue-300 inline-flex items-center gap-1"
-                >
-                  <span>{showProgramEditor ? 'Скрыть список' : 'Редактировать список'}</span>
-                  {showProgramEditor ? (
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  ) : (
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  )}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const fullBodyId = onResetProgram();
+                  setExpandedIds((prev) => new Set(prev).add(fullBodyId));
+                  setStatusMessage({
+                    type: 'success',
+                    text: 'Создана и активирована программа «Full-Body» (13 упр.).',
+                  });
+                }}
+                className="h-8 px-3 rounded-lg bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold inline-flex items-center gap-1.5 transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Загрузить мою программу (13 упр. Full-Body)</span>
+              </button>
             </div>
 
             {/* Create new program */}
@@ -279,199 +336,295 @@ export function DataModal({
                     handleCreateProgramClick();
                   }
                 }}
-                placeholder="Название новой программы (например, Верх / Низ)..."
-                className="flex-1 h-10 px-3 rounded-xl bg-[#0b0f19] border border-slate-800 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-500"
+                placeholder="Название новой программы (например, Фуллбоди А или Верх / Низ)..."
+                className="flex-1 h-10 px-3 rounded-xl bg-[#0f131a] border border-white/10 text-xs text-white placeholder:text-slate-500 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
               />
               <button
                 type="button"
                 onClick={handleCreateProgramClick}
-                className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition"
+                className="h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 shadow-md shadow-blue-600/20 transition"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
                 <span>Создать</span>
               </button>
             </div>
 
-            {/* Program switcher pills */}
-            {db.programs.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+            {/* Programs Accordion List */}
+            {db.programs.length === 0 ? (
+              <div className="rounded-2xl bg-[#0f131a] border border-dashed border-white/15 p-6 text-center space-y-1.5">
+                <p className="text-xs font-semibold text-slate-300">
+                  Программ тренировок пока нет
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Введите название выше и нажмите «Создать», либо загрузите готовую программу Full-Body (13 упр.).
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5">
                 {db.programs.map((prog) => {
                   const isActive = activeProgram?.id === prog.id;
+                  const isExpanded = expandedIds.has(prog.id);
+                  const isRenaming = renamingId === prog.id;
+
                   return (
-                    <button
+                    <div
                       key={prog.id}
-                      type="button"
-                      onClick={() => onSelectProgram(prog.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition flex items-center gap-1.5 ${
+                      className={`rounded-2xl border transition overflow-hidden ${
                         isActive
-                          ? 'bg-blue-600/20 border-blue-500 text-blue-200'
-                          : 'bg-[#0b0f19] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                          ? 'bg-[#161b26] border-blue-500/50 shadow-md shadow-blue-950/20'
+                          : 'bg-[#0f131a] border-white/10 hover:border-white/20'
                       }`}
                     >
-                      <span>{prog.name || 'Без названия'}</span>
-                      <span className="text-[10px] opacity-70 tabular-nums">
-                        ({prog.exercises.length})
-                      </span>
-                    </button>
+                      {/* Program Card Header */}
+                      <div className="p-3 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {/* Active Radio / Badge button */}
+                          <button
+                            type="button"
+                            onClick={() => onSelectProgram(prog.id)}
+                            title={isActive ? 'Активная программа' : 'Сделать программу активной'}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold shrink-0 transition ${
+                              isActive
+                                ? 'bg-blue-600/20 border-blue-400/60 text-blue-200'
+                                : 'bg-[#0b0f19] border-white/10 text-slate-400 hover:text-blue-300 hover:border-blue-400/40'
+                            }`}
+                          >
+                            <span
+                              className={`w-3 h-3 rounded-full border flex items-center justify-center ${
+                                isActive
+                                  ? 'border-blue-400 bg-blue-500'
+                                  : 'border-slate-500 bg-transparent'
+                              }`}
+                            >
+                              {isActive && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                            </span>
+                            <span>{isActive ? 'Активна' : 'Выбрать'}</span>
+                          </button>
+
+                          {/* Program Name or Rename Input */}
+                          {isRenaming ? (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[140px]">
+                              <input
+                                type="text"
+                                value={prog.name}
+                                autoFocus
+                                onChange={(e) => onRenameProgram(prog.id, e.target.value)}
+                                onBlur={() => setRenamingId(null)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === 'Escape') {
+                                    setRenamingId(null);
+                                  }
+                                }}
+                                placeholder="Название программы..."
+                                className="flex-1 h-8 px-2.5 rounded-lg bg-[#0b0f19] border border-blue-400/60 text-xs font-semibold text-white outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setRenamingId(null)}
+                                title="Готово"
+                                className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => toggleExpanded(prog.id)}
+                              className="flex items-center gap-2 min-w-0 flex-1 text-left group"
+                            >
+                              <span className="text-sm font-bold text-white truncate group-hover:text-blue-200 transition">
+                                {prog.name || 'Без названия'}
+                              </span>
+                              <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                                ({prog.exercises.length} упр.)
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Program Actions */}
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setRenamingId(isRenaming ? null : prog.id)}
+                            title="Переименовать программу"
+                            aria-label={`Переименовать ${prog.name}`}
+                            className="w-8 h-8 rounded-lg text-slate-400 hover:text-blue-300 hover:bg-white/5 flex items-center justify-center transition"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteProgram(prog.id);
+                              setStatusMessage({
+                                type: 'success',
+                                text: `Программа «${prog.name || 'Без названия'}» удалена.`,
+                              });
+                            }}
+                            title="Удалить программу"
+                            aria-label={`Удалить программу ${prog.name}`}
+                            className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleExpanded(prog.id)}
+                            title={isExpanded ? 'Свернуть упражнения' : 'Развернуть упражнения'}
+                            aria-label={isExpanded ? 'Свернуть' : 'Развернуть'}
+                            className="w-8 h-8 rounded-lg bg-[#0b0f19] border border-white/10 text-slate-300 hover:text-white flex items-center justify-center transition"
+                          >
+                            {isExpanded ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Expanded Nested Exercise List */}
+                      {isExpanded && (
+                        <div className="border-t border-white/10 bg-[#0b0f19]/65 p-3 space-y-2.5">
+                          {prog.exercises.length === 0 ? (
+                            <p className="text-xs text-slate-500 text-center py-2">
+                              В этой программе пока нет упражнений.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {prog.exercises.map((p, idx) => (
+                                <div
+                                  key={`${prog.id}-${idx}-${p.name}`}
+                                  className="rounded-xl bg-[#161b26] border border-white/10 p-2.5 space-y-2"
+                                >
+                                  {/* Row 1: Order + Name + Reorder/Delete */}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <span className="text-[11px] font-mono font-semibold text-slate-500 w-5 shrink-0">
+                                        {String(idx + 1).padStart(2, '0')}
+                                      </span>
+                                      <input
+                                        type="text"
+                                        value={p.name}
+                                        placeholder="Название упражнения..."
+                                        onChange={(e) =>
+                                          updateProgramItem(prog, idx, { name: e.target.value })
+                                        }
+                                        className="flex-1 min-w-0 h-7 px-2 rounded-lg bg-[#0b0f19] border border-white/10 text-xs font-semibold text-white placeholder:text-slate-600 outline-none focus:border-blue-400"
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center gap-0.5 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={idx === 0}
+                                        onClick={() => moveProgramItem(prog, idx, -1)}
+                                        title="Поднять выше"
+                                        aria-label="Поднять выше"
+                                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
+                                      >
+                                        <ArrowUp className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={idx === prog.exercises.length - 1}
+                                        onClick={() => moveProgramItem(prog, idx, 1)}
+                                        title="Опустить ниже"
+                                        aria-label="Опустить ниже"
+                                        className="w-7 h-7 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center transition"
+                                      >
+                                        <ArrowDown className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeProgramItem(prog, idx)}
+                                        title="Удалить из программы"
+                                        aria-label={`Удалить ${p.name || idx + 1} из программы`}
+                                        className="w-7 h-7 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center transition"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Row 2: Category + Sets & Rep range */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pl-7">
+                                    <CategorySelect
+                                      value={normalizeCategory(p.category)}
+                                      onChange={(cat) =>
+                                        updateProgramItem(prog, idx, { category: cat })
+                                      }
+                                      ariaLabel={`Категория упражнения ${p.name || idx + 1}`}
+                                    />
+
+                                    <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                                      <NumericField
+                                        value={p.targetSets}
+                                        min={1}
+                                        max={20}
+                                        title="Подходы"
+                                        onCommit={(val) =>
+                                          updateProgramItem(prog, idx, { targetSets: val })
+                                        }
+                                      />
+                                      <span>×</span>
+                                      <NumericField
+                                        value={p.targetRepMin}
+                                        min={1}
+                                        max={200}
+                                        title="Мин. повторений"
+                                        onCommit={(val) =>
+                                          updateProgramItem(prog, idx, { targetRepMin: val })
+                                        }
+                                      />
+                                      <span>–</span>
+                                      <NumericField
+                                        value={p.targetRepMax}
+                                        min={1}
+                                        max={200}
+                                        title="Макс. повторений"
+                                        onCommit={(val) =>
+                                          updateProgramItem(prog, idx, { targetRepMax: val })
+                                        }
+                                      />
+                                      <span className="pl-0.5">повт.</span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Add from Catalog + Clear */}
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setPickerProgramId(prog.id)}
+                              className="flex-1 h-9 px-3 rounded-xl bg-blue-600/15 hover:bg-blue-600/25 border border-blue-500/35 text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Добавить упражнение в программу</span>
+                            </button>
+                            {prog.exercises.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => clearProgramExercises(prog)}
+                                className="h-9 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Очистить</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   );
                 })}
-              </div>
-            )}
-
-            {/* Active program rename + delete */}
-            {activeProgram && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={activeProgram.name}
-                  onChange={(e) => onRenameProgram(activeProgram.id, e.target.value)}
-                  placeholder="Название программы..."
-                  aria-label="Название активной программы"
-                  className="flex-1 h-9 px-3 rounded-xl bg-[#0b0f19] border border-slate-800 text-xs font-semibold text-white outline-none focus:border-blue-500"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    onDeleteProgram(activeProgram.id);
-                    setStatusMessage({
-                      type: 'success',
-                      text: `Программа «${activeProgram.name || 'Без названия'}» удалена.`,
-                    });
-                  }}
-                  title="Удалить эту программу"
-                  className="h-9 px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Удалить программу</span>
-                </button>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                onResetProgram();
-                setShowProgramEditor(true);
-                setStatusMessage({
-                  type: 'success',
-                  text: 'Загружена базовая программа (13 упражнений Full-Body).',
-                });
-              }}
-              className="w-full h-11 px-4 rounded-xl bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/35 text-emerald-300 text-sm font-semibold flex items-center justify-center gap-2 transition"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Загрузить мою программу (13 упр. Full-Body)
-            </button>
-
-            {/* Exercise list for active program */}
-            {activeProgram && showProgramEditor && (
-              <div className="rounded-xl bg-[#0b0f19] border border-slate-800 p-3 space-y-2">
-                {exercises.length === 0 ? (
-                  <p className="text-xs text-slate-500 text-center py-2">
-                    В этой программе пока нет упражнений.
-                  </p>
-                ) : (
-                  exercises.map((p, idx) => (
-                    <div
-                      key={`${activeProgram.id}-${idx}`}
-                      className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 pb-2 border-b border-slate-800/70 last:border-b-0 last:pb-0"
-                    >
-                      <span className="text-[11px] font-mono text-slate-600 w-5 text-right shrink-0">
-                        {idx + 1}.
-                      </span>
-                      <input
-                        type="text"
-                        value={p.name}
-                        placeholder="Название упражнения..."
-                        onChange={(e) => updateProgramItem(idx, { name: e.target.value })}
-                        className="flex-1 min-w-[120px] h-8 px-2 rounded-lg bg-[#111827] border border-slate-800 text-xs text-white placeholder:text-slate-600 outline-none focus:border-blue-500"
-                      />
-                      <CategorySelect
-                        value={normalizeCategory(p.category)}
-                        onChange={(cat) => updateProgramItem(idx, { category: cat })}
-                        ariaLabel={`Категория упражнения ${p.name || idx + 1}`}
-                      />
-                      <div className="flex items-center gap-1 shrink-0 text-[11px] text-slate-400">
-                        <NumericField
-                          value={p.targetSets}
-                          min={1}
-                          max={20}
-                          title="Подходы"
-                          onCommit={(val) => updateProgramItem(idx, { targetSets: val })}
-                        />
-                        <span>×</span>
-                        <NumericField
-                          value={p.targetRepMin}
-                          min={1}
-                          max={100}
-                          title="Мин. повторений"
-                          onCommit={(val) => updateProgramItem(idx, { targetRepMin: val })}
-                        />
-                        <span>-</span>
-                        <NumericField
-                          value={p.targetRepMax}
-                          min={1}
-                          max={100}
-                          title="Макс. повторений"
-                          onCommit={(val) => updateProgramItem(idx, { targetRepMax: val })}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => removeProgramItem(idx)}
-                          title="Удалить упражнение"
-                          aria-label="Удалить упражнение"
-                          className="w-7 h-8 rounded-lg text-slate-500 hover:text-rose-400 flex items-center justify-center transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-
-                <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={newExerciseName}
-                      onChange={(e) => setNewExerciseName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          addProgramItem();
-                        }
-                      }}
-                      placeholder="Новое упражнение (необязательно)..."
-                      className="flex-1 min-w-[140px] h-9 px-2.5 rounded-lg bg-[#111827] border border-slate-800 text-xs text-white placeholder:text-slate-600 outline-none focus:border-blue-500"
-                    />
-                    <CategorySelect
-                      value={newExerciseCategory}
-                      onChange={setNewExerciseCategory}
-                      ariaLabel="Категория нового упражнения"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={addProgramItem}
-                      className="flex-1 h-9 px-3 rounded-lg bg-blue-600/10 hover:bg-blue-600/20 border border-blue-500/30 text-blue-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Добавить упражнение
-                    </button>
-                    {exercises.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={clearProgramExercises}
-                        className="h-9 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Очистить список
-                      </button>
-                    )}
-                  </div>
-                </div>
               </div>
             )}
           </div>
@@ -490,7 +643,7 @@ export function DataModal({
                   className={`h-11 rounded-xl border text-sm font-semibold transition ${
                     db.settings.weightStep === step
                       ? 'bg-blue-600/20 border-blue-500 text-blue-300'
-                      : 'bg-[#0b0f19] border-slate-800 text-slate-400 hover:text-slate-200'
+                      : 'bg-[#0f131a] border-white/10 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   + {step} кг
@@ -523,7 +676,7 @@ export function DataModal({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="h-11 px-4 rounded-xl bg-[#0b0f19] hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-semibold flex items-center justify-center gap-2 transition"
+                className="h-11 px-4 rounded-xl bg-[#0f131a] hover:bg-slate-800 border border-white/15 text-slate-200 text-sm font-semibold flex items-center justify-center gap-2 transition"
               >
                 <Upload className="w-4 h-4" />
                 Импорт из JSON
@@ -552,7 +705,7 @@ export function DataModal({
           )}
 
           {/* Danger Zone */}
-          <div className="pt-2 border-t border-slate-800 space-y-2">
+          <div className="pt-2 border-t border-white/10 space-y-2">
             {!confirmClear ? (
               <button
                 type="button"
@@ -596,6 +749,26 @@ export function DataModal({
           </div>
         </div>
       </div>
+
+      {/* Picker Modal for Adding Catalog Exercises to Selected Program */}
+      <ExercisePickerModal
+        isOpen={Boolean(pickerProgram)}
+        onClose={() => setPickerProgramId(null)}
+        catalogExercises={db.exercises}
+        existingExerciseNames={pickerProgram ? pickerProgram.exercises.map((e) => e.name) : []}
+        onAddSelected={handleAddFromCatalogToProgram}
+        onCreateCatalogExercise={onCreateCatalogExercise}
+        onNotify={(msg) => setStatusMessage({ type: 'success', text: msg })}
+        title={
+          pickerProgram
+            ? `Добавить в «${pickerProgram.name || 'программу'}»`
+            : 'Добавить в программу'
+        }
+        subtitle="Выберите упражнения из общей базы и задайте подходы и повторения"
+        confirmLabel="Добавить в программу"
+        alreadyAddedLabel="уже в программе"
+        allowTargetCustomization={true}
+      />
     </div>
   );
 }
