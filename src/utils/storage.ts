@@ -1,6 +1,7 @@
 import type {
   AppDatabase,
   AppSettings,
+  CatalogExercise,
   ProgramExercise,
   WorkoutDraftState,
   WorkoutEntry,
@@ -8,11 +9,35 @@ import type {
 } from '../types/workout.ts';
 import { generateId } from './calculations.ts';
 import { normalizeCategory } from './categories.ts';
+import { DEFAULT_PROGRAM } from './defaultProgram.ts';
 
 const DB_KEY = 'ironpulse_gym_db_v2';
 const DRAFT_KEY = 'ironpulse_entry_draft_v3';
 
 export const DEFAULT_SETTINGS: AppSettings = { weightStep: 2.5 };
+
+export function programToCatalog(program: ProgramExercise[]): CatalogExercise[] {
+  const seen = new Set<string>();
+  const result: CatalogExercise[] = [];
+  for (const p of program) {
+    const trimmed = p.name.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const targetRepMin = Math.max(1, Math.round(Number(p.targetRepMin) || 6));
+    const targetRepMax = Math.max(targetRepMin, Math.round(Number(p.targetRepMax) || 12));
+    result.push({
+      id: generateId(),
+      name: trimmed,
+      category: normalizeCategory(p.category),
+      targetSets: Math.max(1, Math.min(20, Math.round(Number(p.targetSets) || 3))),
+      targetRepMin,
+      targetRepMax,
+    });
+  }
+  return result;
+}
 
 export function createEmptyDatabase(): AppDatabase {
   return {
@@ -20,6 +45,7 @@ export function createEmptyDatabase(): AppDatabase {
     programs: [],
     activeProgramId: null,
     program: [],
+    exercises: programToCatalog(DEFAULT_PROGRAM),
     entries: [],
     settings: { ...DEFAULT_SETTINGS },
   };
@@ -95,9 +121,10 @@ export function parseImportedJson(text: string): AppDatabase {
   if (
     !Array.isArray(candidate.programs) &&
     !Array.isArray(candidate.program) &&
-    !Array.isArray(candidate.entries)
+    !Array.isArray(candidate.entries) &&
+    !Array.isArray(candidate.exercises)
   ) {
-    throw new Error('JSON не содержит полей programs, program или entries.');
+    throw new Error('JSON не содержит полей programs, program, exercises или entries.');
   }
   return normalizeDb(candidate);
 }
@@ -178,8 +205,47 @@ function normalizePrograms(raw: Partial<AppDatabase>): {
   };
 }
 
+function normalizeCatalogExercises(
+  rawExercises: unknown,
+  fallbackProgram: ProgramExercise[]
+): CatalogExercise[] {
+  if (!Array.isArray(rawExercises)) {
+    const source = fallbackProgram.length > 0 ? fallbackProgram : DEFAULT_PROGRAM;
+    return programToCatalog(source);
+  }
+
+  const seen = new Set<string>();
+  const result: CatalogExercise[] = [];
+  for (const item of rawExercises) {
+    if (!item || typeof item !== 'object') continue;
+    const candidate = item as Partial<CatalogExercise>;
+    if (typeof candidate.name !== 'string') continue;
+    const trimmed = candidate.name.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const targetRepMin = Math.max(1, Math.round(Number(candidate.targetRepMin) || 6));
+    const targetRepMax = Math.max(
+      targetRepMin,
+      Math.round(Number(candidate.targetRepMax) || 12)
+    );
+    result.push({
+      id: typeof candidate.id === 'string' && candidate.id.trim() ? candidate.id : generateId(),
+      name: trimmed,
+      category: normalizeCategory(candidate.category),
+      targetSets: Math.max(1, Math.min(20, Math.round(Number(candidate.targetSets) || 3))),
+      targetRepMin,
+      targetRepMax,
+    });
+  }
+  return result;
+}
+
 function normalizeDb(raw: Partial<AppDatabase>): AppDatabase {
   const { programs, activeProgramId, program } = normalizePrograms(raw);
+  const exercises = normalizeCatalogExercises(raw.exercises, program);
 
   const entries: WorkoutEntry[] = Array.isArray(raw.entries)
     ? raw.entries
@@ -219,5 +285,5 @@ function normalizeDb(raw: Partial<AppDatabase>): AppDatabase {
     weightStep: ws === 1.25 || ws === 2.5 ? ws : DEFAULT_SETTINGS.weightStep,
   };
 
-  return { version: 2, programs, activeProgramId, program, entries, settings };
+  return { version: 2, programs, activeProgramId, program, exercises, entries, settings };
 }

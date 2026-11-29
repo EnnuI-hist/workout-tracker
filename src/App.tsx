@@ -9,10 +9,12 @@ import {
 import { useCallback, useEffect, useState } from 'react';
 import { AnalyticsView } from './components/AnalyticsView.tsx';
 import { DataModal } from './components/DataModal.tsx';
+import { ExercisesView } from './components/ExercisesView.tsx';
 import { JournalView } from './components/JournalView.tsx';
 import { WorkoutEntryForm } from './components/WorkoutEntryForm.tsx';
 import type {
   AppDatabase,
+  CatalogExercise,
   NavTab,
   ProgramExercise,
   WorkoutDraftState,
@@ -24,6 +26,7 @@ import { DEFAULT_PROGRAM } from './utils/defaultProgram.ts';
 import {
   loadDatabase,
   loadEntryDraft,
+  programToCatalog,
   saveDatabase,
   saveEntryDraft,
 } from './utils/storage.ts';
@@ -263,6 +266,48 @@ export function App() {
     }));
   }, []);
 
+  const handleAddCatalogExercise = useCallback((exercise: CatalogExercise) => {
+    setDb((prev) => {
+      const exists = prev.exercises.some(
+        (ex) => ex.name.trim().toLowerCase() === exercise.name.trim().toLowerCase()
+      );
+      if (exists) return prev;
+      return {
+        ...prev,
+        exercises: [exercise, ...prev.exercises],
+      };
+    });
+  }, []);
+
+  const handleUpdateCatalogExercise = useCallback((updated: CatalogExercise) => {
+    setDb((prev) => ({
+      ...prev,
+      exercises: prev.exercises.map((ex) => (ex.id === updated.id ? updated : ex)),
+    }));
+  }, []);
+
+  const handleDeleteCatalogExercise = useCallback((id: string) => {
+    setDb((prev) => ({
+      ...prev,
+      exercises: prev.exercises.filter((ex) => ex.id !== id),
+    }));
+  }, []);
+
+  const handleSyncCatalogFromProgram = useCallback(() => {
+    setDb((prev) => {
+      const existingKeys = new Set(prev.exercises.map((ex) => ex.name.trim().toLowerCase()));
+      const additions = programToCatalog(prev.program).filter(
+        (item) => !existingKeys.has(item.name.trim().toLowerCase())
+      );
+      if (additions.length === 0) return prev;
+      return {
+        ...prev,
+        exercises: [...prev.exercises, ...additions],
+      };
+    });
+    showToast('Упражнения из программы добавлены в базу.');
+  }, [showToast]);
+
   /* ─── Nav ─── */
 
   const navItems: Array<{
@@ -272,6 +317,7 @@ export function App() {
     badge?: number;
   }> = [
     { id: 'entry', label: 'Запись', icon: PenLine },
+    { id: 'exercises', label: 'Упражнения', icon: Dumbbell, badge: db.exercises.length || undefined },
     { id: 'journal', label: 'Журнал', icon: BookOpen, badge: db.entries.length || undefined },
     { id: 'analytics', label: 'Аналитика', icon: BarChart3 },
   ];
@@ -348,11 +394,25 @@ export function App() {
         {activeTab === 'entry' && (
           <WorkoutEntryForm
             program={db.program}
+            catalogExercises={db.exercises}
             entries={db.entries}
             weightStep={db.settings.weightStep}
             draft={draft}
             onChangeDraft={setDraft}
+            onCreateCatalogExercise={handleAddCatalogExercise}
             onSave={handleSaveEntry}
+            onNotify={showToast}
+          />
+        )}
+
+        {activeTab === 'exercises' && (
+          <ExercisesView
+            exercises={db.exercises}
+            program={db.program}
+            onAddExercise={handleAddCatalogExercise}
+            onUpdateExercise={handleUpdateCatalogExercise}
+            onDeleteExercise={handleDeleteCatalogExercise}
+            onSyncFromProgram={handleSyncCatalogFromProgram}
             onNotify={showToast}
           />
         )}
@@ -374,7 +434,7 @@ export function App() {
 
       {/* Mobile Bottom Navigation */}
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#090d16]/95 backdrop-blur-xl border-t border-white/10 px-2 py-1.5">
-        <div className="grid grid-cols-3 gap-1 max-w-md mx-auto">
+        <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

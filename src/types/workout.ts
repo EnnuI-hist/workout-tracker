@@ -64,6 +64,15 @@ export interface WorkoutDraftState {
   rawText: string;
 }
 
+export interface CatalogExercise {
+  id: string;
+  name: string;
+  category: ExerciseCategory;
+  targetSets: number;
+  targetRepMin: number;
+  targetRepMax: number;
+}
+
 export interface AppSettings {
   weightStep: 1.25 | 2.5;
 }
@@ -73,8 +82,9 @@ export interface AppDatabase {
   programs: WorkoutProgram[];
   activeProgramId: string | null;
   program: ProgramExercise[];
+  exercises: CatalogExercise[];
   entries: WorkoutEntry[];
   settings: AppSettings;
 }
 
-export type NavTab = 'entry' | 'journal' | 'analytics';
+export type NavTab = 'entry' | 'journal' | 'analytics' | 'exercises';

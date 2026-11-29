@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type {
+  CatalogExercise,
   DraftExercise,
   ExerciseCategory,
   ExerciseEntry,
@@ -42,13 +43,16 @@ import {
 } from '../utils/calculations.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle } from '../utils/categories.ts';
 import { matchToProgramName, parseWorkoutTextDetailed } from '../utils/textParser.ts';
+import { ExercisePickerModal } from './ExercisePickerModal.tsx';
 
 interface WorkoutEntryFormProps {
   program: ProgramExercise[];
+  catalogExercises: CatalogExercise[];
   entries: WorkoutEntry[];
   weightStep: 1.25 | 2.5;
   draft: WorkoutDraftState;
   onChangeDraft: (updater: (prev: WorkoutDraftState) => WorkoutDraftState) => void;
+  onCreateCatalogExercise: (exercise: CatalogExercise) => void;
   onSave: (entry: WorkoutEntry) => void;
   onNotify: (message: string) => void;
 }
@@ -238,16 +242,19 @@ function buildProgressionTarget(ex: DraftExercise): ProgramExercise | undefined 
 
 export function WorkoutEntryForm({
   program,
+  catalogExercises,
   entries,
   weightStep,
   draft,
   onChangeDraft,
+  onCreateCatalogExercise,
   onSave,
   onNotify,
 }: WorkoutEntryFormProps) {
   const [isSavingAnim, setIsSavingAnim] = useState(false);
   const [autofilledExIdx, setAutofilledExIdx] = useState<number | null>(null);
   const [editingNameKey, setEditingNameKey] = useState<string | null>(null);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
   const autofillTimerRef = useRef<number | null>(null);
 
   const programMap = useMemo(() => {
@@ -456,23 +463,28 @@ export function WorkoutEntryForm({
     }));
   };
 
-  const addCustomExercise = () => {
-    const newId = generateId();
+  const handleAddSelectedFromCatalog = (selected: CatalogExercise[]) => {
+    if (selected.length === 0) return;
+    const toAdd: DraftExercise[] = selected.map((item) => ({
+      id: generateId(),
+      name: item.name,
+      category: item.category,
+      targetRepMin: item.targetRepMin,
+      targetRepMax: item.targetRepMax,
+      sets: Array.from({ length: item.targetSets }, () => ({
+        weight: '',
+        reps: '',
+      })),
+    }));
     onChangeDraft((prev) => ({
       ...prev,
-      exercises: [
-        ...prev.exercises,
-        {
-          id: newId,
-          name: '',
-          isCustom: true,
-          category: 'Другое',
-          targetRepMin: undefined,
-          targetRepMax: undefined,
-          sets: [{ weight: '', reps: '' }],
-        },
-      ],
+      exercises: [...prev.exercises, ...toAdd],
     }));
+    onNotify(
+      toAdd.length === 1
+        ? `Добавлено: «${toAdd[0].name}»`
+        : `Добавлено в тренировку: ${toAdd.length} упр.`
+    );
   };
 
   const handleRangeChange = (
@@ -958,13 +970,13 @@ export function WorkoutEntryForm({
                       Список упражнений пуст
                     </p>
                     <p className="text-xs text-slate-400">
-                      Добавьте упражнения вручную с нуля{program.length > 0 ? ' или загрузите из выбранной программы.' : '.'}
+                      Выберите упражнения из базы{program.length > 0 ? ' или загрузите из выбранной программы.' : '.'}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
-                      onClick={addCustomExercise}
+                      onClick={() => setIsPickerOpen(true)}
                       className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-blue-600/20 transition"
                     >
                       <Plus className="w-4 h-4" />
@@ -1252,7 +1264,7 @@ export function WorkoutEntryForm({
               {draft.exercises.length > 0 && (
                 <button
                   type="button"
-                  onClick={addCustomExercise}
+                  onClick={() => setIsPickerOpen(true)}
                   className="xl:col-span-2 w-full h-10 rounded-2xl bg-[#111827] hover:bg-[#151e30] border border-dashed border-white/15 hover:border-blue-400/40 text-xs font-semibold text-slate-300 hover:text-blue-300 inline-flex items-center justify-center gap-2 transition"
                 >
                   <Plus className="w-4 h-4" />
@@ -1443,6 +1455,16 @@ export function WorkoutEntryForm({
           </div>
         </aside>
       </div>
+
+      <ExercisePickerModal
+        isOpen={isPickerOpen}
+        onClose={() => setIsPickerOpen(false)}
+        catalogExercises={catalogExercises}
+        existingExerciseNames={draft.exercises.map((ex) => ex.name)}
+        onAddSelected={handleAddSelectedFromCatalog}
+        onCreateCatalogExercise={onCreateCatalogExercise}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
