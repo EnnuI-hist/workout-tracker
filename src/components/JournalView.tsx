@@ -20,7 +20,9 @@ import {
   formatEntryAsText,
   formatFullDate,
   formatNum,
+  formatNumericDate,
   formatSetsCompact,
+  getWeekdayName,
   sortEntriesNewestFirst,
 } from '../utils/calculations.ts';
 
@@ -83,6 +85,8 @@ export function JournalView({
     return sorted.filter(
       (entry) =>
         entry.date.includes(q) ||
+        formatNumericDate(entry.date).includes(q) ||
+        getWeekdayName(entry.date, 'long').toLowerCase().includes(q) ||
         formatFullDate(entry.date).toLowerCase().includes(q) ||
         (entry.notes && entry.notes.toLowerCase().includes(q)) ||
         entry.exercises.some((ex) => ex.name.toLowerCase().includes(q))
@@ -214,6 +218,7 @@ function EntryCard({
 
   const totalSets = entry.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
   const tonnage = Math.round(entryTonnage(entry));
+  const weekday = getWeekdayName(entry.date, 'short');
 
   return (
     <article className="rounded-2xl bg-[#111827] border border-slate-800/90 overflow-hidden">
@@ -221,8 +226,17 @@ function EntryCard({
       <div className="px-4 py-3 bg-[#111520] border-b border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-bold text-white capitalize">
-              {formatFullDate(entry.date)}
+            <h3
+              title={formatFullDate(entry.date)}
+              className="text-sm font-bold text-white inline-flex items-center gap-1.5"
+            >
+              <span className="tabular-nums">{formatNumericDate(entry.date)}</span>
+              {weekday && (
+                <>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-blue-300 font-semibold">{weekday}</span>
+                </>
+              )}
             </h3>
             <span className="text-[11px] text-slate-400 tabular-nums">
               {entry.exercises.length} упр. · {totalSets} подх.

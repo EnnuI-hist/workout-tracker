@@ -47,6 +47,22 @@ export function formatShortDate(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }).replace('.', '');
 }
 
+export function formatNumericDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return iso;
+  return `${String(d).padStart(2, '0')}.${String(m).padStart(2, '0')}.${y}`;
+}
+
+export function getWeekdayName(iso: string, style: 'long' | 'short' = 'short'): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return '';
+  const raw = new Date(y, m - 1, d)
+    .toLocaleDateString('ru-RU', { weekday: style })
+    .replace('.', '');
+  if (!raw) return '';
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
 export function formatNum(n: number): string {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 }).format(n);
 }

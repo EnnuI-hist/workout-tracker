@@ -42,6 +42,7 @@ import {
   formatSetsCompact,
   generateId,
   getTodayISO,
+  getWeekdayName,
   sortEntriesNewestFirst,
 } from '../utils/calculations.ts';
 import { EXERCISE_CATEGORIES, getCategoryStyle } from '../utils/categories.ts';
@@ -767,13 +768,30 @@ export function WorkoutEntryForm({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={draft.date}
-            onChange={(e) => onChangeDraft((prev) => ({ ...prev, date: e.target.value }))}
-            aria-label="Дата тренировки"
-            className="h-9 px-3 rounded-xl bg-[#111827] border border-white/10 text-xs font-medium text-slate-200 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
-          />
+          <div className="inline-flex items-center gap-1.5">
+            <input
+              type="date"
+              value={draft.date}
+              onChange={(e) => onChangeDraft((prev) => ({ ...prev, date: e.target.value }))}
+              aria-label="Дата тренировки"
+              className="h-9 px-3 rounded-xl bg-[#111827] border border-white/10 text-xs font-medium text-slate-200 outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-500/30 transition"
+            />
+            {(() => {
+              const dateVal = draft.date || getTodayISO();
+              const weekdayLong = getWeekdayName(dateVal, 'long');
+              const weekdayShort = getWeekdayName(dateVal, 'short');
+              if (!weekdayLong) return null;
+              return (
+                <span
+                  title={`День недели: ${weekdayLong}`}
+                  className="h-9 px-2.5 rounded-xl bg-[#111827] border border-white/10 text-xs font-semibold text-blue-300 inline-flex items-center select-none"
+                >
+                  <span className="sm:hidden">{weekdayShort}</span>
+                  <span className="hidden sm:inline">{weekdayLong}</span>
+                </span>
+              );
+            })()}
+          </div>
 
           <label
             title="Действующий вес тела (кг)"
