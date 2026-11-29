@@ -505,8 +505,10 @@ function EditModal({
           const hasMin = !Number.isNaN(minParsed) && minParsed > 0;
           if (!hasMax && !hasMin) return null;
 
-          const effectiveMax = hasMax ? maxParsed : minParsed;
-          const effectiveMin = hasMin ? minParsed : maxParsed;
+          const rawA = hasMax ? maxParsed : minParsed;
+          const rawB = hasMin ? minParsed : maxParsed;
+          const effectiveMin = Math.min(rawA, rawB);
+          const effectiveMax = Math.max(rawA, rawB);
           const plannedSets = Math.max(1, Math.min(20, parseInt(ex.plannedSets, 10) || 3));
           const rawW = ex.weight.trim().replace(',', '.');
           const parsedW = rawW === '' ? 0 : parseFloat(rawW);
@@ -686,19 +688,21 @@ function EditModal({
                     <input
                       type="text"
                       inputMode="numeric"
-                      value={ex.actualMaxReps}
-                      onChange={(e) => updateRangeField(exIdx, 'actualMaxReps', e.target.value)}
-                      placeholder="макс"
-                      className="w-10 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
+                      value={ex.actualMinReps}
+                      onChange={(e) => updateRangeField(exIdx, 'actualMinReps', e.target.value)}
+                      placeholder="-"
+                      aria-label="Минимум повторений"
+                      className="w-9 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
                     />
-                    <span className="text-slate-500">—</span>
+                    <span className="text-slate-500">–</span>
                     <input
                       type="text"
                       inputMode="numeric"
-                      value={ex.actualMinReps}
-                      onChange={(e) => updateRangeField(exIdx, 'actualMinReps', e.target.value)}
-                      placeholder="мин"
-                      className="w-10 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
+                      value={ex.actualMaxReps}
+                      onChange={(e) => updateRangeField(exIdx, 'actualMaxReps', e.target.value)}
+                      placeholder="-"
+                      aria-label="Максимум повторений"
+                      className="w-9 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
                     />
                     <span className="text-[11px] text-slate-400">повт.</span>
                   </div>

@@ -242,8 +242,10 @@ function parseDraftExerciseResult(ex: DraftExercise): ExerciseEntry | null {
   const hasMin = !Number.isNaN(minVal) && minVal > 0;
   if (!hasMax && !hasMin) return null;
 
-  const effectiveMax = hasMax ? maxVal : minVal;
-  const effectiveMin = hasMin ? minVal : maxVal;
+  const rawFirst = hasMax ? maxVal : minVal;
+  const rawSecond = hasMin ? minVal : maxVal;
+  const effectiveMin = Math.min(rawFirst, rawSecond);
+  const effectiveMax = Math.max(rawFirst, rawSecond);
   const plannedSets = getPlannedSetsCount(ex);
   const weight = parseExerciseWeight(ex);
 
@@ -1004,20 +1006,8 @@ export function WorkoutEntryForm({
                                 : 'bg-blue-500/15 border-blue-400/55 focus-within:ring-2 focus-within:ring-blue-400/45'
                               : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500/80 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-400'
                           }`}
-                          title="Фактические повторения: Макс (1-й подход) — Мин (последний подход)"
+                          title="Фактический диапазон повторений (от меньшего к большему)"
                         >
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={maxRepsValue}
-                            onChange={(e) =>
-                              updateExerciseReps(exIdx, 'actualMaxReps', e.target.value)
-                            }
-                            placeholder="макс"
-                            aria-label={`${ex.name || 'Упражнение'}, максимум повторений (1-й подход)`}
-                            className="w-11 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
-                          />
-                          <span className="text-slate-500 font-semibold select-none">—</span>
                           <input
                             type="text"
                             inputMode="numeric"
@@ -1025,9 +1015,21 @@ export function WorkoutEntryForm({
                             onChange={(e) =>
                               updateExerciseReps(exIdx, 'actualMinReps', e.target.value)
                             }
-                            placeholder="мин"
-                            aria-label={`${ex.name || 'Упражнение'}, минимум повторений (последний подход)`}
-                            className="w-11 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
+                            placeholder="-"
+                            aria-label={`${ex.name || 'Упражнение'}, минимум повторений`}
+                            className="w-9 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
+                          />
+                          <span className="text-slate-500 font-semibold select-none">–</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={maxRepsValue}
+                            onChange={(e) =>
+                              updateExerciseReps(exIdx, 'actualMaxReps', e.target.value)
+                            }
+                            placeholder="-"
+                            aria-label={`${ex.name || 'Упражнение'}, максимум повторений`}
+                            className="w-9 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:font-normal"
                           />
                           <span className="text-[11px] text-slate-400 select-none">повт.</span>
                           {hasAnyFilled && (

@@ -109,11 +109,13 @@ export function formatSetsCompact(sets: SetEntry[]): string {
 
 export function formatExerciseSummary(ex: ExerciseEntry): string {
   if (ex.actualMaxReps !== undefined) {
-    const maxR = ex.actualMaxReps;
-    const minR = ex.actualMinReps ?? maxR;
+    const a = ex.actualMaxReps;
+    const b = ex.actualMinReps ?? a;
+    const low = Math.min(a, b);
+    const high = Math.max(a, b);
     const setsCount = ex.plannedSets ?? ex.sets.length;
     const weight = ex.sets[0]?.weight ?? 0;
-    const rangeStr = maxR === minR ? `${maxR}` : `${maxR}–${minR}`;
+    const rangeStr = low === high ? `${low}` : `${low}–${high}`;
     const prefix = weight > 0 ? `${formatNum(weight)} кг` : 'Свой вес';
     return `${prefix} × ${rangeStr} повт. (${setsCount} подх.)`;
   }
@@ -333,17 +335,22 @@ export function getProgressionSeries(entries: WorkoutEntry[], exerciseName: stri
     const maxW = exerciseMaxWeight(ex);
     const best1rm = exerciseBest1RM(ex);
     const ton = Math.round(exerciseTonnage(ex));
-    const repsFirst = ex.actualMaxReps ?? completed[0].reps;
-    const repsTotal =
+    const lowReps =
       ex.actualMaxReps !== undefined
-        ? Math.round(
-            ((ex.actualMaxReps + (ex.actualMinReps ?? ex.actualMaxReps)) / 2) *
-              (ex.plannedSets ?? completed.length)
-          )
+        ? Math.min(ex.actualMaxReps, ex.actualMinReps ?? ex.actualMaxReps)
+        : undefined;
+    const highReps =
+      ex.actualMaxReps !== undefined
+        ? Math.max(ex.actualMaxReps, ex.actualMinReps ?? ex.actualMaxReps)
+        : undefined;
+    const repsFirst = highReps ?? completed[0].reps;
+    const repsTotal =
+      lowReps !== undefined && highReps !== undefined
+        ? Math.round(((lowReps + highReps) / 2) * (ex.plannedSets ?? completed.length))
         : completed.reduce((sum, s) => sum + s.reps, 0);
     const repsAll =
-      ex.actualMaxReps !== undefined
-        ? `${ex.actualMaxReps}–${ex.actualMinReps ?? ex.actualMaxReps} (${ex.plannedSets ?? completed.length} подх.)`
+      lowReps !== undefined && highReps !== undefined
+        ? `${lowReps === highReps ? lowReps : `${lowReps}–${highReps}`} (${ex.plannedSets ?? completed.length} подх.)`
         : completed.map((s) => String(s.reps)).join(' / ');
 
     let bestSet = completed[0];
