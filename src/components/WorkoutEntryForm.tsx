@@ -14,7 +14,6 @@ import {
   Sparkles,
   Trash2,
   TrendingUp,
-  X,
 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import type {
@@ -23,19 +22,20 @@ import type {
   ExerciseCategory,
   ExerciseEntry,
   ProgramExercise,
-  SetEntry,
   WorkoutDraftState,
   WorkoutEntry,
 } from '../types/workout.ts';
 import {
+  buildExerciseSetsFromRange,
   checkDoubleProgression,
   createDraftExercises,
   entryTonnage,
+  exerciseTonnage,
   findLastBodyWeight,
-  findPreviousPerformance,
+  findPreviousExerciseEntry,
+  formatExerciseSummary,
   formatFullDate,
   formatNum,
-  formatSetsCompact,
   generateId,
   getTodayISO,
   getWeekdayName,
@@ -206,6 +206,10 @@ function InlineTargetInputs({
   );
 }
 
+function getPlannedSetsCount(ex: DraftExercise): number {
+  return Math.max(1, Math.min(20, ex.targetSets ?? (ex.sets.length || 3)));
+}
+
 function parseExerciseWeight(ex: DraftExercise): number {
   const raw = (ex.weight ?? ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '')
     .trim()
@@ -216,24 +220,50 @@ function parseExerciseWeight(ex: DraftExercise): number {
   return Math.round(parsed * 100) / 100;
 }
 
-function parseDraftSets(ex: DraftExercise): SetEntry[] {
-  const weight = parseExerciseWeight(ex);
-  const result: SetEntry[] = [];
-  for (const s of ex.sets) {
-    const reps = parseInt(s.reps.trim(), 10);
-    if (Number.isNaN(reps) || reps <= 0) continue;
-    result.push({ weight, reps });
+function parseDraftExerciseResult(ex: DraftExercise): ExerciseEntry | null {
+  const rawMax = (ex.actualMaxReps ?? '').trim();
+  const rawMin = (ex.actualMinReps ?? '').trim();
+
+  let maxVal = rawMax !== '' ? parseInt(rawMax, 10) : NaN;
+  let minVal = rawMin !== '' ? parseInt(rawMin, 10) : NaN;
+
+  // Backwards compatibility if a legacy draft had reps only in ex.sets
+  if (Number.isNaN(maxVal) && Number.isNaN(minVal) && ex.sets.length > 0) {
+    const legacyReps = ex.sets
+      .map((s) => parseInt(s.reps.trim(), 10))
+      .filter((r) => !Number.isNaN(r) && r > 0);
+    if (legacyReps.length > 0) {
+      maxVal = legacyReps[0];
+      minVal = legacyReps[legacyReps.length - 1];
+    }
   }
-  return result;
+
+  const hasMax = !Number.isNaN(maxVal) && maxVal > 0;
+  const hasMin = !Number.isNaN(minVal) && minVal > 0;
+  if (!hasMax && !hasMin) return null;
+
+  const effectiveMax = hasMax ? maxVal : minVal;
+  const effectiveMin = hasMin ? minVal : maxVal;
+  const plannedSets = getPlannedSetsCount(ex);
+  const weight = parseExerciseWeight(ex);
+
+  return {
+    name: ex.name.trim(),
+    actualMaxReps: effectiveMax,
+    actualMinReps: effectiveMin,
+    plannedSets,
+    sets: buildExerciseSetsFromRange(weight, plannedSets, effectiveMax, effectiveMin),
+  };
 }
 
 function buildProgressionTarget(ex: DraftExercise): ProgramExercise | undefined {
   const name = ex.name.trim();
+  const plannedSets = getPlannedSetsCount(ex);
   if (
     !name ||
     ex.targetRepMin === undefined ||
     ex.targetRepMax === undefined ||
-    ex.sets.length === 0
+    plannedSets === 0
   ) {
     return undefined;
   }
@@ -242,7 +272,7 @@ function buildProgressionTarget(ex: DraftExercise): ProgramExercise | undefined 
   return {
     name,
     category: ex.category,
-    targetSets: ex.sets.length,
+    targetSets: plannedSets,
     targetRepMin,
     targetRepMax,
   };
@@ -267,17 +297,17 @@ export function WorkoutEntryForm({
   const autofillTimerRef = useRef<number | null>(null);
 
   const previousMap = useMemo(() => {
-    const map = new Map<string, SetEntry[]>();
+    const map = new Map<string, ExerciseEntry>();
     for (const p of program) {
       const key = p.name.trim().toLowerCase();
       if (!key || map.has(key)) continue;
-      const prev = findPreviousPerformance(entries, p.name);
+      const prev = findPreviousExerciseEntry(entries, p.name);
       if (prev) map.set(key, prev);
     }
     for (const ex of draft.exercises) {
       const key = ex.name.trim().toLowerCase();
       if (!key || map.has(key)) continue;
-      const prev = findPreviousPerformance(entries, ex.name);
+      const prev = findPreviousExerciseEntry(entries, ex.name);
       if (prev) map.set(key, prev);
     }
     return map;
@@ -300,21 +330,20 @@ export function WorkoutEntryForm({
 
     for (const ex of draft.exercises) {
       const name = ex.name.trim();
-      const currentSets = parseDraftSets(ex);
-      if (name && currentSets.length > 0) {
+      const parsed = parseDraftExerciseResult(ex);
+      const currentSets = parsed?.sets ?? [];
+      if (name && parsed) {
         filledExercises++;
-        completedSets += currentSets.length;
-        const exWeight = parseExerciseWeight(ex);
-        const totalReps = currentSets.reduce((sum, s) => sum + s.reps, 0);
-        totalTonnage += exWeight * totalReps;
+        completedSets += parsed.plannedSets ?? currentSets.length;
+        totalTonnage += exerciseTonnage(parsed);
       }
 
       if (name) {
         const progTarget = buildProgressionTarget(ex);
         const prev = previousMap.get(name.toLowerCase());
         const dp = checkDoubleProgression(currentSets, progTarget);
-        const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
-        const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
+        const dpPrev = prev ? checkDoubleProgression(prev.sets, progTarget) : null;
+        const prevMaxW = prev ? Math.max(...prev.sets.map((s) => s.weight)) : 0;
         const currW = parseExerciseWeight(ex);
         const alreadyRaised = prev !== undefined && (ex.weight ?? '').trim() !== '' && currW > prevMaxW;
 
@@ -341,17 +370,16 @@ export function WorkoutEntryForm({
 
   /* ─── Handlers ─── */
 
-  const updateSetReps = (exIdx: number, setIdx: number, reps: string) => {
-    const cleanReps = reps.replace(/\D/g, '');
+  const updateExerciseReps = (
+    exIdx: number,
+    field: 'actualMaxReps' | 'actualMinReps',
+    value: string
+  ) => {
+    const clean = value.replace(/\D/g, '');
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
-        i === exIdx
-          ? {
-              ...ex,
-              sets: ex.sets.map((s, j) => (j === setIdx ? { ...s, reps: cleanReps } : s)),
-            }
-          : ex
+        i === exIdx ? { ...ex, [field]: clean } : ex
       ),
     }));
   };
@@ -374,55 +402,22 @@ export function WorkoutEntryForm({
     }));
   };
 
-  const addSet = (exIdx: number) => {
+  const handleSetsCountChange = (
+    exIdx: number,
+    targetCount: number
+  ) => {
+    const desired = Math.min(20, Math.max(1, targetCount));
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
         i === exIdx
           ? {
               ...ex,
-              sets: [...ex.sets, { weight: '', reps: '' }],
+              targetSets: desired,
+              sets: Array.from({ length: desired }, () => ({ weight: '', reps: '' })),
             }
           : ex
       ),
-    }));
-  };
-
-  const removeSet = (exIdx: number, setIdx: number) => {
-    onChangeDraft((prev) => ({
-      ...prev,
-      exercises: prev.exercises.map((ex, i) =>
-        i === exIdx && ex.sets.length > 1
-          ? { ...ex, sets: ex.sets.filter((_, j) => j !== setIdx) }
-          : ex
-      ),
-    }));
-  };
-
-  const handleSetsCountChange = (
-    exIdx: number,
-    targetCount: number
-  ) => {
-    const desired = Math.min(20, Math.max(1, targetCount));
-    const currentSets = draft.exercises[exIdx]?.sets ?? [];
-    const nextSets = [...currentSets];
-
-    if (desired > nextSets.length) {
-      while (nextSets.length < desired) {
-        nextSets.push({ weight: '', reps: '' });
-      }
-    } else if (desired < nextSets.length) {
-      for (let idx = nextSets.length - 1; idx >= 0 && nextSets.length > desired; idx--) {
-        if (nextSets.length <= 1) break;
-        if (nextSets[idx].reps.trim() === '') {
-          nextSets.splice(idx, 1);
-        }
-      }
-    }
-
-    onChangeDraft((prev) => ({
-      ...prev,
-      exercises: prev.exercises.map((ex, i) => (i === exIdx ? { ...ex, sets: nextSets } : ex)),
     }));
   };
 
@@ -430,15 +425,19 @@ export function WorkoutEntryForm({
     if (selected.length === 0) return;
     const toAdd: DraftExercise[] = selected.map((item) => {
       const prevPerf = previousMap.get(item.name.trim().toLowerCase());
-      const prevWeight = prevPerf?.find((s) => s.weight > 0)?.weight;
+      const prevWeight = prevPerf?.sets.find((s) => s.weight > 0)?.weight;
+      const targetSets = Math.max(1, Math.min(20, item.targetSets));
       return {
         id: generateId(),
         name: item.name,
         weight: prevWeight !== undefined ? String(prevWeight) : '',
+        actualMaxReps: '',
+        actualMinReps: '',
+        targetSets,
         category: item.category,
         targetRepMin: item.targetRepMin,
         targetRepMax: item.targetRepMax,
-        sets: Array.from({ length: item.targetSets }, () => ({
+        sets: Array.from({ length: targetSets }, () => ({
           weight: '',
           reps: '',
         })),
@@ -502,8 +501,10 @@ export function WorkoutEntryForm({
     setEditingNameKey((prev) => (prev === removedKey ? null : prev));
   };
 
-  const applyPreviousToRow = (exIdx: number, prevSets: SetEntry[]) => {
-    const prevWeight = prevSets.find((s) => s.weight > 0)?.weight;
+  const applyPreviousToRow = (exIdx: number, prevEx: ExerciseEntry) => {
+    const prevWeight = prevEx.sets.find((s) => s.weight > 0)?.weight;
+    const prevMaxReps = prevEx.actualMaxReps ?? prevEx.sets[0]?.reps;
+    const prevMinReps = prevEx.actualMinReps ?? prevEx.sets[prevEx.sets.length - 1]?.reps;
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex, i) =>
@@ -511,10 +512,8 @@ export function WorkoutEntryForm({
           ? {
               ...ex,
               weight: prevWeight !== undefined ? String(prevWeight) : ex.weight ?? '',
-              sets: prevSets.map((s) => ({
-                weight: '',
-                reps: String(s.reps),
-              })),
+              actualMaxReps: prevMaxReps !== undefined ? String(prevMaxReps) : '',
+              actualMinReps: prevMinReps !== undefined ? String(prevMinReps) : '',
             }
           : ex
       ),
@@ -534,7 +533,7 @@ export function WorkoutEntryForm({
         const prevPerf = ex.name.trim()
           ? previousMap.get(ex.name.trim().toLowerCase())
           : undefined;
-        const fallbackWeight = prevPerf?.find((s) => s.weight > 0)?.weight;
+        const fallbackWeight = prevPerf?.sets.find((s) => s.weight > 0)?.weight;
         const curStr = (ex.weight ?? '').trim().replace(',', '.');
         const parsedCur = curStr !== '' ? parseFloat(curStr) : NaN;
         const base = !Number.isNaN(parsedCur)
@@ -554,10 +553,12 @@ export function WorkoutEntryForm({
     onChangeDraft((prev) => ({
       ...prev,
       exercises: prev.exercises.map((ex) => {
-        const prevSets = findPreviousPerformance(entries, ex.name);
-        if (!prevSets || prevSets.length === 0) return ex;
-        if (parseDraftSets(ex).length > 0) return ex;
-        const prevWeight = prevSets.find((s) => s.weight > 0)?.weight;
+        const prevEx = findPreviousExerciseEntry(entries, ex.name);
+        if (!prevEx || prevEx.sets.length === 0) return ex;
+        if (parseDraftExerciseResult(ex)) return ex;
+        const prevWeight = prevEx.sets.find((s) => s.weight > 0)?.weight;
+        const prevMaxReps = prevEx.actualMaxReps ?? prevEx.sets[0]?.reps;
+        const prevMinReps = prevEx.actualMinReps ?? prevEx.sets[prevEx.sets.length - 1]?.reps;
         return {
           ...ex,
           weight:
@@ -566,14 +567,12 @@ export function WorkoutEntryForm({
               : prevWeight !== undefined
               ? String(prevWeight)
               : '',
-          sets: prevSets.map((s) => ({
-            weight: '',
-            reps: String(s.reps),
-          })),
+          actualMaxReps: prevMaxReps !== undefined ? String(prevMaxReps) : '',
+          actualMinReps: prevMinReps !== undefined ? String(prevMinReps) : '',
         };
       }),
     }));
-    onNotify('Подставлены подходы с прошлой тренировки.');
+    onNotify('Подставлены данные с прошлой тренировки.');
   };
 
   const handleClearTable = () => {
@@ -596,11 +595,8 @@ export function WorkoutEntryForm({
   const handleSave = () => {
     const finalNotes = draft.notes.trim();
     const exercises: ExerciseEntry[] = draft.exercises
-      .map((ex) => ({
-        name: ex.name.trim(),
-        sets: parseDraftSets(ex),
-      }))
-      .filter((ex) => ex.name.length > 0 && ex.sets.length > 0);
+      .map((ex) => parseDraftExerciseResult(ex))
+      .filter((ex): ex is ExerciseEntry => ex !== null && ex.name.length > 0 && ex.sets.length > 0);
 
     if (exercises.length === 0) {
       onNotify('Введите хотя бы одно упражнение с количеством повторений.');
@@ -826,17 +822,19 @@ export function WorkoutEntryForm({
                   const accent = getCategoryStyle(currentCategory);
                   const repMin = ex.targetRepMin;
                   const repMax = ex.targetRepMax;
+                  const plannedSets = getPlannedSetsCount(ex);
 
-                  const currentSets = parseDraftSets(ex);
-                  const prevWeight = prev?.find((s) => s.weight > 0)?.weight;
+                  const parsedResult = parseDraftExerciseResult(ex);
+                  const currentSets = parsedResult?.sets ?? [];
+                  const prevWeight = prev?.sets.find((s) => s.weight > 0)?.weight;
                   const exWeightValue =
                     ex.weight !== undefined
                       ? ex.weight
                       : ex.sets.find((s) => s.weight.trim() !== '')?.weight ?? '';
                   const dp = checkDoubleProgression(currentSets, progTarget);
-                  const dpPrev = prev ? checkDoubleProgression(prev, progTarget) : null;
+                  const dpPrev = prev ? checkDoubleProgression(prev.sets, progTarget) : null;
 
-                  const prevMaxW = prev ? Math.max(...prev.map((s) => s.weight)) : 0;
+                  const prevMaxW = prev ? Math.max(...prev.sets.map((s) => s.weight)) : 0;
                   const currW = parseExerciseWeight(ex);
                   const alreadyRaisedWeight =
                     prev !== undefined && exWeightValue.trim() !== '' && currW > prevMaxW;
@@ -847,9 +845,11 @@ export function WorkoutEntryForm({
                     ? `${dp.reason}. Нажми, чтобы прибавить +${weightStep} кг`
                     : `Прошлая тренировка: ${dpPrev?.reason ?? ''}. Нажми, чтобы прибавить +${weightStep} кг`;
 
-                  const hasAnyFilled = currentSets.length > 0;
+                  const hasAnyFilled = parsedResult !== null;
                   const isAutofilled = autofilledExIdx === exIdx;
                   const isEditingName = Boolean(ex.isCustom) || editingNameKey === rowKey;
+                  const maxRepsValue = ex.actualMaxReps ?? '';
+                  const minRepsValue = ex.actualMinReps ?? '';
 
                   return (
                     <div
@@ -924,130 +924,116 @@ export function WorkoutEntryForm({
                           </div>
                         </div>
 
-                        {/* Interactive Category Pill + Target Range Pill + Working Weight */}
-                        <div className="flex flex-wrap items-center justify-between gap-1.5 pl-5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <label
-                              title="Нажмите, чтобы выбрать категорию"
-                              className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer transition ${accent.pill}`}
-                            >
-                              <span className={`w-1.5 h-1.5 rounded-full ${accent.dot} shrink-0`} />
-                              <span>{accent.label}</span>
-                              <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
-                              <select
-                                value={currentCategory}
-                                onChange={(e) =>
-                                  handleCategoryChange(
-                                    exIdx,
-                                    e.target.value as ExerciseCategory
-                                  )
-                                }
-                                aria-label={`Категория для ${ex.name || 'упражнения'}`}
-                                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer bg-[#111827] text-slate-100"
-                              >
-                                {EXERCISE_CATEGORIES.map((cat) => (
-                                  <option
-                                    key={cat}
-                                    value={cat}
-                                    className="bg-[#111827] text-slate-100"
-                                  >
-                                    {cat}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <InlineTargetInputs
-                              setsCount={ex.sets.length}
-                              minReps={repMin}
-                              maxReps={repMax}
-                              exerciseName={ex.name}
-                              allowEmptyRange={true}
-                              onChangeSetsCount={(nextSets) =>
-                                handleSetsCountChange(exIdx, nextSets)
-                              }
-                              onChangeRange={(nextMin, nextMax) =>
-                                handleRangeChange(exIdx, nextMin, nextMax)
-                              }
-                            />
-                          </div>
-
+                        {/* Interactive Category Pill + Target Range Pill */}
+                        <div className="flex flex-wrap items-center gap-1.5 pl-5">
                           <label
-                            title="Рабочий вес для всех подходов (кг)"
-                            className="inline-flex items-center gap-1 h-7 px-2 rounded-lg bg-[#0b0f19] border border-white/15 focus-within:border-blue-400 focus-within:ring-1 focus-within:ring-blue-500/40 shrink-0 transition"
+                            title="Нажмите, чтобы выбрать категорию"
+                            className={`relative inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer transition ${accent.pill}`}
                           >
-                            <span className="text-[10px] font-medium text-slate-400 select-none">
-                              Вес:
-                            </span>
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={exWeightValue}
-                              onChange={(e) => updateExerciseWeight(exIdx, e.target.value)}
-                              placeholder={
-                                prevWeight !== undefined ? String(prevWeight) : '0'
+                            <span className={`w-1.5 h-1.5 rounded-full ${accent.dot} shrink-0`} />
+                            <span>{accent.label}</span>
+                            <ChevronDown className="w-2.5 h-2.5 opacity-75 shrink-0" />
+                            <select
+                              value={currentCategory}
+                              onChange={(e) =>
+                                handleCategoryChange(
+                                  exIdx,
+                                  e.target.value as ExerciseCategory
+                                )
                               }
-                              aria-label={`${ex.name || 'Упражнение'}, рабочий вес (кг)`}
-                              className="w-12 bg-transparent text-center text-xs font-bold text-white placeholder:text-slate-500 outline-none tabular-nums"
-                            />
-                            <span className="text-[10px] text-slate-500 select-none">кг</span>
+                              aria-label={`Категория для ${ex.name || 'упражнения'}`}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer bg-[#111827] text-slate-100"
+                            >
+                              {EXERCISE_CATEGORIES.map((cat) => (
+                                <option
+                                  key={cat}
+                                  value={cat}
+                                  className="bg-[#111827] text-slate-100"
+                                >
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
                           </label>
+                          <InlineTargetInputs
+                            setsCount={plannedSets}
+                            minReps={repMin}
+                            maxReps={repMax}
+                            exerciseName={ex.name}
+                            allowEmptyRange={true}
+                            onChangeSetsCount={(nextSets) =>
+                              handleSetsCountChange(exIdx, nextSets)
+                            }
+                            onChangeRange={(nextMin, nextMax) =>
+                              handleRangeChange(exIdx, nextMin, nextMax)
+                            }
+                          />
                         </div>
                       </div>
 
-                      {/* Middle: Compact reps-only set pills + inline '+' */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {ex.sets.map((s, sIdx) => {
-                          const hasReps = (parseInt(s.reps.trim(), 10) || 0) > 0;
-
-                          const cellClasses = isAutofilled
-                            ? 'bg-blue-500/20 border-blue-400/70 ring-2 ring-blue-400/35'
-                            : hasReps
-                            ? showBadge
-                              ? 'bg-emerald-500/15 border-emerald-400/55 focus-within:ring-2 focus-within:ring-emerald-400/45 focus-within:border-emerald-400'
-                              : 'bg-blue-500/15 border-blue-400/55 focus-within:ring-2 focus-within:ring-blue-400/45 focus-within:border-blue-400'
-                            : showBadge
-                            ? 'bg-slate-900/90 border-slate-700/80 hover:border-emerald-400/45 focus-within:ring-2 focus-within:ring-emerald-400/40 focus-within:border-emerald-400'
-                            : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500/80 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-400';
-
-                          return (
-                            <div key={sIdx} className="relative group animate-set-pop">
-                              <div
-                                className={`flex items-center h-8 rounded-xl border transition-all duration-150 ${cellClasses}`}
-                              >
-                                <input
-                                  type="text"
-                                  inputMode="numeric"
-                                  value={s.reps}
-                                  onChange={(e) => updateSetReps(exIdx, sIdx, e.target.value)}
-                                  placeholder={`#${sIdx + 1}`}
-                                  aria-label={`${ex.name || 'Упражнение'}, подход ${sIdx + 1}, повторения`}
-                                  className="w-11 h-full px-1 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
-                                />
-                              </div>
-
-                              {ex.sets.length > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => removeSet(exIdx, sIdx)}
-                                  className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#111827] border border-white/15 text-slate-400 hover:text-rose-400 hover:border-rose-400/50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition flex items-center justify-center shadow-sm"
-                                  aria-label="Удалить подход"
-                                >
-                                  <X className="w-2.5 h-2.5" />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
-
-                        <button
-                          type="button"
-                          onClick={() => addSet(exIdx)}
-                          title="Добавить подход"
-                          aria-label="Добавить подход"
-                          className="h-8 w-8 rounded-full bg-slate-900/90 border border-dashed border-slate-600/80 text-slate-300 hover:text-blue-300 hover:border-blue-400 hover:bg-blue-500/15 active:scale-90 flex items-center justify-center shrink-0 transition"
+                      {/* Middle: Working Weight + Actual Max–Min Reps Range */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <label
+                          title="Рабочий вес для всех подходов (кг)"
+                          className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl bg-[#0b0f19] border border-white/15 focus-within:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500/30 shrink-0 transition"
                         >
-                          <Plus className="w-3.5 h-3.5" />
-                        </button>
+                          <span className="text-[11px] font-medium text-slate-400 select-none">
+                            Вес:
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            value={exWeightValue}
+                            onChange={(e) => updateExerciseWeight(exIdx, e.target.value)}
+                            placeholder={
+                              prevWeight !== undefined ? String(prevWeight) : '0'
+                            }
+                            aria-label={`${ex.name || 'Упражнение'}, рабочий вес (кг)`}
+                            className="w-12 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white placeholder:text-slate-500 outline-none tabular-nums"
+                          />
+                          <span className="text-[11px] text-slate-500 select-none">кг</span>
+                        </label>
+
+                        <div
+                          className={`inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl border transition-all duration-150 ${
+                            isAutofilled
+                              ? 'bg-blue-500/20 border-blue-400/70 ring-2 ring-blue-400/35'
+                              : hasAnyFilled
+                              ? showBadge
+                                ? 'bg-emerald-500/15 border-emerald-400/55 focus-within:ring-2 focus-within:ring-emerald-400/45'
+                                : 'bg-blue-500/15 border-blue-400/55 focus-within:ring-2 focus-within:ring-blue-400/45'
+                              : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500/80 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-400'
+                          }`}
+                          title="Фактические повторения: Макс (1-й подход) — Мин (последний подход)"
+                        >
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={maxRepsValue}
+                            onChange={(e) =>
+                              updateExerciseReps(exIdx, 'actualMaxReps', e.target.value)
+                            }
+                            placeholder="макс"
+                            aria-label={`${ex.name || 'Упражнение'}, максимум повторений (1-й подход)`}
+                            className="w-11 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
+                          />
+                          <span className="text-slate-500 font-semibold select-none">—</span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={minRepsValue}
+                            onChange={(e) =>
+                              updateExerciseReps(exIdx, 'actualMinReps', e.target.value)
+                            }
+                            placeholder="мин"
+                            aria-label={`${ex.name || 'Упражнение'}, минимум повторений (последний подход)`}
+                            className="w-11 h-full bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
+                          />
+                          <span className="text-[11px] text-slate-400 select-none">повт.</span>
+                          {hasAnyFilled && (
+                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 ml-0.5" />
+                          )}
+                        </div>
                       </div>
 
                       {/* Bottom: One-click clickable Previous workout badge */}
@@ -1055,7 +1041,7 @@ export function WorkoutEntryForm({
                         <button
                           type="button"
                           onClick={() => applyPreviousToRow(exIdx, prev)}
-                          title="Нажмите, чтобы подставить прошлые веса и повторения"
+                          title="Нажмите, чтобы подставить прошлый вес и повторения"
                           className={`w-full px-2.5 py-1.5 rounded-xl border text-[11px] flex items-center justify-between gap-2 transition text-left group ${
                             isAutofilled
                               ? 'bg-blue-500/15 border-blue-400/50 text-blue-200'
@@ -1072,7 +1058,7 @@ export function WorkoutEntryForm({
                               {isAutofilled ? 'Подставлено:' : 'Прошлая:'}
                             </span>
                             <span className="font-mono font-semibold text-slate-200 truncate tabular-nums">
-                              {formatSetsCompact(prev)}
+                              {formatExerciseSummary(prev)}
                             </span>
                           </span>
                           <span className="text-[10px] font-semibold text-blue-400/80 group-hover:text-blue-300 shrink-0">
@@ -1260,7 +1246,7 @@ export function WorkoutEntryForm({
                     >
                       <span className="text-slate-300 truncate">{ex.name}</span>
                       <span className="font-mono text-slate-400 shrink-0 tabular-nums">
-                        {formatSetsCompact(ex.sets)}
+                        {formatExerciseSummary(ex)}
                       </span>
                     </div>
                   ))}

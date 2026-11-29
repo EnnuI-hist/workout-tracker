@@ -273,15 +273,26 @@ function normalizeDb(raw: Partial<AppDatabase>): AppDatabase {
             notes: typeof e.notes === 'string' && e.notes.trim() ? e.notes.trim() : undefined,
             exercises: e.exercises
               .filter((ex) => ex && typeof ex.name === 'string' && Array.isArray(ex.sets))
-              .map((ex) => ({
-                name: ex.name.trim(),
-                sets: ex.sets
-                  .map((s) => ({
-                    weight: Math.max(0, Number(s?.weight) || 0),
-                    reps: Math.max(0, Math.round(Number(s?.reps) || 0)),
-                  }))
-                  .filter((s) => s.reps > 0),
-              }))
+              .map((ex) => {
+                const maxR = Number(ex.actualMaxReps);
+                const minR = Number(ex.actualMinReps);
+                const pSets = Number(ex.plannedSets);
+                return {
+                  name: ex.name.trim(),
+                  actualMaxReps:
+                    Number.isFinite(maxR) && maxR > 0 ? Math.round(maxR) : undefined,
+                  actualMinReps:
+                    Number.isFinite(minR) && minR > 0 ? Math.round(minR) : undefined,
+                  plannedSets:
+                    Number.isFinite(pSets) && pSets > 0 ? Math.round(pSets) : undefined,
+                  sets: ex.sets
+                    .map((s) => ({
+                      weight: Math.max(0, Number(s?.weight) || 0),
+                      reps: Math.max(0, Math.round(Number(s?.reps) || 0)),
+                    }))
+                    .filter((s) => s.reps > 0),
+                };
+              })
               .filter((ex) => ex.name.length > 0 && ex.sets.length > 0),
           };
         })

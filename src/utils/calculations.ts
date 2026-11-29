@@ -107,6 +107,41 @@ export function formatSetsCompact(sets: SetEntry[]): string {
   return sets.map((s) => `${s.weight}×${s.reps}`).join(', ');
 }
 
+export function formatExerciseSummary(ex: ExerciseEntry): string {
+  if (ex.actualMaxReps !== undefined) {
+    const maxR = ex.actualMaxReps;
+    const minR = ex.actualMinReps ?? maxR;
+    const setsCount = ex.plannedSets ?? ex.sets.length;
+    const weight = ex.sets[0]?.weight ?? 0;
+    const rangeStr = maxR === minR ? `${maxR}` : `${maxR}–${minR}`;
+    const prefix = weight > 0 ? `${formatNum(weight)} кг` : 'Свой вес';
+    return `${prefix} × ${rangeStr} повт. (${setsCount} подх.)`;
+  }
+  return formatSetsCompact(ex.sets);
+}
+
+export function buildExerciseSetsFromRange(
+  weight: number,
+  plannedSets: number,
+  maxReps: number,
+  minReps: number
+): SetEntry[] {
+  const count = Math.max(1, Math.min(20, Math.round(plannedSets)));
+  const cleanWeight = Math.max(0, Math.round(weight * 100) / 100);
+  const first = Math.max(1, Math.round(maxReps));
+  const last = Math.max(1, Math.round(minReps));
+  if (count === 1) {
+    return [{ weight: cleanWeight, reps: first }];
+  }
+  return Array.from({ length: count }, (_, idx) => {
+    if (idx === 0) return { weight: cleanWeight, reps: first };
+    if (idx === count - 1) return { weight: cleanWeight, reps: last };
+    const ratio = idx / (count - 1);
+    const interpolated = Math.round(first + (last - first) * ratio);
+    return { weight: cleanWeight, reps: Math.max(1, interpolated) };
+  });
+}
+
 export function formatEntryAsText(entry: WorkoutEntry): string {
   const lines: string[] = [`📅 ${formatFullDate(entry.date)}`];
   const metaParts: string[] = [];
@@ -117,7 +152,7 @@ export function formatEntryAsText(entry: WorkoutEntry): string {
   lines.push('');
   for (const ex of entry.exercises) {
     if (ex.sets.length === 0) continue;
-    lines.push(`${ex.name} — ${formatSetsCompact(ex.sets)}`);
+    lines.push(`${ex.name} — ${formatExerciseSummary(ex)}`);
   }
   return lines.join('\n');
 }
@@ -147,6 +182,13 @@ export function setTonnage(s: SetEntry): number {
 }
 
 export function exerciseTonnage(ex: ExerciseEntry): number {
+  if (ex.actualMaxReps !== undefined) {
+    const maxR = ex.actualMaxReps;
+    const minR = ex.actualMinReps ?? maxR;
+    const setsCount = ex.plannedSets ?? ex.sets.length;
+    const weight = ex.sets[0]?.weight ?? 0;
+    return ((maxR + minR) / 2) * setsCount * weight;
+  }
   return ex.sets.reduce((t, s) => t + setTonnage(s), 0);
 }
 
@@ -204,21 +246,32 @@ export function checkDoubleProgression(
 
 /* ─── Find previous performance ─── */
 
-export function findPreviousPerformance(
+export function findPreviousExerciseEntry(
   entries: WorkoutEntry[],
   exerciseName: string,
   excludeId?: string
-): SetEntry[] | null {
+): ExerciseEntry | null {
   const key = exerciseName.trim().toLowerCase();
   const sorted = sortEntriesNewestFirst(entries);
   for (const entry of sorted) {
     if (excludeId && entry.id === excludeId) continue;
     const ex = entry.exercises.find((e) => e.name.trim().toLowerCase() === key);
     if (ex && ex.sets.some(isCompletedSet)) {
-      return ex.sets.filter(isCompletedSet);
+      return {
+        ...ex,
+        sets: ex.sets.filter(isCompletedSet),
+      };
     }
   }
   return null;
+}
+
+export function findPreviousPerformance(
+  entries: WorkoutEntry[],
+  exerciseName: string,
+  excludeId?: string
+): SetEntry[] | null {
+  return findPreviousExerciseEntry(entries, exerciseName, excludeId)?.sets ?? null;
 }
 
 export function createDraftExercises(
@@ -230,7 +283,8 @@ export function createDraftExercises(
     .map((p) => {
       const prev = findPreviousPerformance(entries, p.name);
       const prevWeight = prev?.find((s) => s.weight > 0)?.weight;
-      const sets = Array.from({ length: p.targetSets }, () => ({
+      const targetSets = Math.max(1, Math.min(20, p.targetSets));
+      const sets = Array.from({ length: targetSets }, () => ({
         weight: '',
         reps: '',
       }));
@@ -240,6 +294,9 @@ export function createDraftExercises(
         id: generateId(),
         name: p.name,
         weight: prevWeight !== undefined ? String(prevWeight) : '',
+        actualMaxReps: '',
+        actualMinReps: '',
+        targetSets,
         category: normalizeCategory(p.category),
         targetRepMin: minReps,
         targetRepMax: maxReps,
@@ -276,9 +333,18 @@ export function getProgressionSeries(entries: WorkoutEntry[], exerciseName: stri
     const maxW = exerciseMaxWeight(ex);
     const best1rm = exerciseBest1RM(ex);
     const ton = Math.round(exerciseTonnage(ex));
-    const repsFirst = completed[0].reps;
-    const repsTotal = completed.reduce((sum, s) => sum + s.reps, 0);
-    const repsAll = completed.map((s) => String(s.reps)).join(' / ');
+    const repsFirst = ex.actualMaxReps ?? completed[0].reps;
+    const repsTotal =
+      ex.actualMaxReps !== undefined
+        ? Math.round(
+            ((ex.actualMaxReps + (ex.actualMinReps ?? ex.actualMaxReps)) / 2) *
+              (ex.plannedSets ?? completed.length)
+          )
+        : completed.reduce((sum, s) => sum + s.reps, 0);
+    const repsAll =
+      ex.actualMaxReps !== undefined
+        ? `${ex.actualMaxReps}–${ex.actualMinReps ?? ex.actualMaxReps} (${ex.plannedSets ?? completed.length} подх.)`
+        : completed.map((s) => String(s.reps)).join(' / ');
 
     let bestSet = completed[0];
     for (const s of completed) {
@@ -494,16 +560,16 @@ export function getProgressionSummary(
       if (found && found.sets.some(isCompletedSet)) {
         const cleanedSets = found.sets.filter(isCompletedSet);
         if (!curr) {
-          curr = { name: found.name, sets: cleanedSets };
+          curr = { ...found, sets: cleanedSets };
         } else if (!prev) {
-          prev = { name: found.name, sets: cleanedSets };
+          prev = { ...found, sets: cleanedSets };
           break;
         }
       }
     }
 
-    const prevSets = prev ? formatSetsCompact(prev.sets) : '—';
-    const currSets = curr ? formatSetsCompact(curr.sets) : '—';
+    const prevSets = prev ? formatExerciseSummary(prev) : '—';
+    const currSets = curr ? formatExerciseSummary(curr) : '—';
 
     let delta = '—';
     let deltaTone: ProgressionRow['deltaTone'] = 'neutral';

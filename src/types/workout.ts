@@ -31,6 +31,9 @@ export interface SetEntry {
 export interface ExerciseEntry {
   name: string;
   sets: SetEntry[];
+  actualMaxReps?: number;
+  actualMinReps?: number;
+  plannedSets?: number;
 }
 
 export interface WorkoutEntry {
@@ -52,6 +55,9 @@ export interface DraftExercise {
   id?: string;
   name: string;
   weight?: string;
+  actualMaxReps?: string;
+  actualMinReps?: string;
+  targetSets?: number;
   isCustom?: boolean;
   category?: ExerciseCategory;
   targetRepMin?: number;

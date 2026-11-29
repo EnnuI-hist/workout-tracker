@@ -15,13 +15,14 @@ import {
 import { useMemo, useState } from 'react';
 import type { ExerciseEntry, ProgramExercise, WorkoutEntry } from '../types/workout.ts';
 import {
+  buildExerciseSetsFromRange,
   checkDoubleProgression,
   entryTonnage,
   formatEntryAsText,
+  formatExerciseSummary,
   formatFullDate,
   formatNum,
   formatNumericDate,
-  formatSetsCompact,
   getWeekdayName,
   sortEntriesNewestFirst,
 } from '../utils/calculations.ts';
@@ -216,7 +217,10 @@ function EntryCard({
 }) {
   const [collapsed, setCollapsed] = useState(false);
 
-  const totalSets = entry.exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
+  const totalSets = entry.exercises.reduce(
+    (sum, ex) => sum + (ex.plannedSets ?? ex.sets.length),
+    0
+  );
   const tonnage = Math.round(entryTonnage(entry));
   const weekday = getWeekdayName(entry.date, 'short');
 
@@ -355,7 +359,7 @@ function EntryCard({
                   )}
                 </div>
                 <span className="tabular-nums font-mono text-slate-200">
-                  {formatSetsCompact(ex.sets)}
+                  {formatExerciseSummary(ex)}
                 </span>
               </div>
             );
@@ -375,6 +379,11 @@ interface EditableSet {
 
 interface EditableExercise {
   name: string;
+  isRangeMode: boolean;
+  weight: string;
+  plannedSets: string;
+  actualMaxReps: string;
+  actualMinReps: string;
   sets: EditableSet[];
 }
 
@@ -398,11 +407,35 @@ function EditModal({
     entry.duration !== undefined ? String(entry.duration) : ''
   );
   const [exercises, setExercises] = useState<EditableExercise[]>(() =>
-    entry.exercises.map((ex) => ({
-      name: ex.name,
-      sets: ex.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
-    }))
+    entry.exercises.map((ex) => {
+      const hasRange = ex.actualMaxReps !== undefined;
+      const firstWeight = ex.sets[0]?.weight ?? 0;
+      const allSameWeight = ex.sets.every((s) => s.weight === firstWeight);
+      const isRangeMode = hasRange || allSameWeight;
+      const maxR = ex.actualMaxReps ?? ex.sets[0]?.reps;
+      const minR = ex.actualMinReps ?? ex.sets[ex.sets.length - 1]?.reps;
+      return {
+        name: ex.name,
+        isRangeMode,
+        weight: firstWeight > 0 ? String(firstWeight) : '',
+        plannedSets: String(ex.plannedSets ?? ex.sets.length),
+        actualMaxReps: maxR !== undefined ? String(maxR) : '',
+        actualMinReps: minR !== undefined ? String(minR) : '',
+        sets: ex.sets.map((s) => ({ weight: String(s.weight), reps: String(s.reps) })),
+      };
+    })
   );
+
+  const updateRangeField = (
+    exIdx: number,
+    field: 'weight' | 'plannedSets' | 'actualMaxReps' | 'actualMinReps',
+    value: string
+  ) => {
+    const clean = field === 'weight' ? value : value.replace(/\D/g, '');
+    setExercises((prev) =>
+      prev.map((ex, i) => (i === exIdx ? { ...ex, [field]: clean } : ex))
+    );
+  };
 
   const updateExSet = (exIdx: number, setIdx: number, field: 'weight' | 'reps', value: string) => {
     setExercises((prev) =>
@@ -449,6 +482,11 @@ function EditModal({
       ...prev,
       {
         name: '',
+        isRangeMode: true,
+        weight: '',
+        plannedSets: '3',
+        actualMaxReps: '',
+        actualMinReps: '',
         sets: [{ weight: '0', reps: '' }],
       },
     ]);
@@ -456,9 +494,34 @@ function EditModal({
 
   const handleSave = () => {
     const cleanedExercises: ExerciseEntry[] = exercises
-      .map((ex) => ({
-        name: ex.name.trim(),
-        sets: ex.sets
+      .map((ex): ExerciseEntry | null => {
+        const name = ex.name.trim();
+        if (!name) return null;
+
+        if (ex.isRangeMode) {
+          const maxParsed = ex.actualMaxReps.trim() ? parseInt(ex.actualMaxReps.trim(), 10) : NaN;
+          const minParsed = ex.actualMinReps.trim() ? parseInt(ex.actualMinReps.trim(), 10) : NaN;
+          const hasMax = !Number.isNaN(maxParsed) && maxParsed > 0;
+          const hasMin = !Number.isNaN(minParsed) && minParsed > 0;
+          if (!hasMax && !hasMin) return null;
+
+          const effectiveMax = hasMax ? maxParsed : minParsed;
+          const effectiveMin = hasMin ? minParsed : maxParsed;
+          const plannedSets = Math.max(1, Math.min(20, parseInt(ex.plannedSets, 10) || 3));
+          const rawW = ex.weight.trim().replace(',', '.');
+          const parsedW = rawW === '' ? 0 : parseFloat(rawW);
+          const weight = Number.isNaN(parsedW) || parsedW < 0 ? 0 : Math.round(parsedW * 100) / 100;
+
+          return {
+            name,
+            actualMaxReps: effectiveMax,
+            actualMinReps: effectiveMin,
+            plannedSets,
+            sets: buildExerciseSetsFromRange(weight, plannedSets, effectiveMax, effectiveMin),
+          };
+        }
+
+        const sets = ex.sets
           .map((s) => {
             const reps = parseInt(s.reps.trim(), 10);
             const rawW = s.weight.trim().replace(',', '.');
@@ -468,9 +531,11 @@ function EditModal({
               reps: Number.isNaN(reps) || reps < 0 ? 0 : reps,
             };
           })
-          .filter((s) => s.reps > 0),
-      }))
-      .filter((ex) => ex.name.length > 0 && ex.sets.length > 0);
+          .filter((s) => s.reps > 0);
+        if (sets.length === 0) return null;
+        return { name, sets };
+      })
+      .filter((ex): ex is ExerciseEntry => ex !== null);
 
     if (cleanedExercises.length === 0) return;
 
@@ -590,47 +655,97 @@ function EditModal({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {ex.sets.map((s, sIdx) => (
-                  <div key={sIdx} className="flex items-center gap-0 group">
+              {ex.isRangeMode ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[#111827] border border-slate-700/80 text-xs">
+                    <span className="text-[11px] text-slate-400">Вес:</span>
                     <input
                       type="text"
                       inputMode="decimal"
-                      value={s.weight}
-                      onChange={(e) => updateExSet(exIdx, sIdx, 'weight', e.target.value)}
+                      value={ex.weight}
+                      onChange={(e) => updateRangeField(exIdx, 'weight', e.target.value)}
                       placeholder="0"
-                      className="w-[50px] h-8 px-1.5 rounded-l-lg bg-[#111827] border border-slate-700/80 border-r-0 text-center text-xs font-semibold text-white outline-none focus:border-blue-500 tabular-nums"
+                      className="w-12 bg-transparent text-center font-semibold text-white outline-none tabular-nums"
                     />
-                    <span className="h-8 flex items-center px-0.5 bg-[#111827] border-y border-slate-700/80 text-[10px] text-slate-500">
-                      ×
-                    </span>
+                    <span className="text-[11px] text-slate-500">кг</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[#111827] border border-slate-700/80 text-xs">
+                    <span className="text-[11px] text-slate-400">Подх.:</span>
                     <input
                       type="text"
                       inputMode="numeric"
-                      value={s.reps}
-                      onChange={(e) => updateExSet(exIdx, sIdx, 'reps', e.target.value)}
-                      placeholder="повт"
-                      className="w-[42px] h-8 px-1.5 rounded-r-lg bg-[#111827] border border-slate-700/80 border-l-0 text-center text-xs font-semibold text-white outline-none focus:border-blue-500 tabular-nums"
+                      value={ex.plannedSets}
+                      onChange={(e) => updateRangeField(exIdx, 'plannedSets', e.target.value)}
+                      placeholder="3"
+                      className="w-8 bg-transparent text-center font-semibold text-white outline-none tabular-nums"
                     />
-                    {ex.sets.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removeExSet(exIdx, sIdx)}
-                        className="ml-0.5 w-5 h-5 rounded text-slate-600 hover:text-rose-400 opacity-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 flex items-center justify-center"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    )}
+                  </label>
+
+                  <div className="inline-flex items-center gap-1 h-8 px-2 rounded-lg bg-[#111827] border border-slate-700/80 text-xs">
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={ex.actualMaxReps}
+                      onChange={(e) => updateRangeField(exIdx, 'actualMaxReps', e.target.value)}
+                      placeholder="макс"
+                      className="w-10 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
+                    />
+                    <span className="text-slate-500">—</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={ex.actualMinReps}
+                      onChange={(e) => updateRangeField(exIdx, 'actualMinReps', e.target.value)}
+                      placeholder="мин"
+                      className="w-10 bg-transparent text-center font-semibold text-white outline-none tabular-nums placeholder:text-slate-600"
+                    />
+                    <span className="text-[11px] text-slate-400">повт.</span>
                   </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => addExSet(exIdx)}
-                  className="w-7 h-7 rounded-lg bg-[#111827] border border-dashed border-slate-700 text-slate-400 hover:text-blue-400 flex items-center justify-center"
-                >
-                  <Plus className="w-3 h-3" />
-                </button>
-              </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {ex.sets.map((s, sIdx) => (
+                    <div key={sIdx} className="flex items-center gap-0 group">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={s.weight}
+                        onChange={(e) => updateExSet(exIdx, sIdx, 'weight', e.target.value)}
+                        placeholder="0"
+                        className="w-[50px] h-8 px-1.5 rounded-l-lg bg-[#111827] border border-slate-700/80 border-r-0 text-center text-xs font-semibold text-white outline-none focus:border-blue-500 tabular-nums"
+                      />
+                      <span className="h-8 flex items-center px-0.5 bg-[#111827] border-y border-slate-700/80 text-[10px] text-slate-500">
+                        ×
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={s.reps}
+                        onChange={(e) => updateExSet(exIdx, sIdx, 'reps', e.target.value)}
+                        placeholder="повт"
+                        className="w-[42px] h-8 px-1.5 rounded-r-lg bg-[#111827] border border-slate-700/80 border-l-0 text-center text-xs font-semibold text-white outline-none focus:border-blue-500 tabular-nums"
+                      />
+                      {ex.sets.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => removeExSet(exIdx, sIdx)}
+                          className="ml-0.5 w-5 h-5 rounded text-slate-600 hover:text-rose-400 opacity-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 flex items-center justify-center"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => addExSet(exIdx)}
+                    className="w-7 h-7 rounded-lg bg-[#111827] border border-dashed border-slate-700 text-slate-400 hover:text-blue-400 flex items-center justify-center"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
             </div>
           ))}
 
