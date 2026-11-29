@@ -826,16 +826,6 @@ export function WorkoutEntryForm({
                   const accent = getCategoryStyle(currentCategory);
                   const repMin = ex.targetRepMin;
                   const repMax = ex.targetRepMax;
-                  const repsPlaceholder =
-                    repMin !== undefined && repMax !== undefined
-                      ? repMin === repMax
-                        ? String(repMin)
-                        : `${repMin}-${repMax}`
-                      : repMin !== undefined
-                      ? String(repMin)
-                      : repMax !== undefined
-                      ? String(repMax)
-                      : 'повт';
 
                   const currentSets = parseDraftSets(ex);
                   const prevWeight = prev?.find((s) => s.weight > 0)?.weight;
@@ -1004,8 +994,8 @@ export function WorkoutEntryForm({
                         </div>
                       </div>
 
-                      {/* Middle: Reps-only set pills + circular '+' */}
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      {/* Middle: Compact reps-only set pills + inline '+' */}
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {ex.sets.map((s, sIdx) => {
                           const hasReps = (parseInt(s.reps.trim(), 10) || 0) > 0;
 
@@ -1020,18 +1010,18 @@ export function WorkoutEntryForm({
                             : 'bg-slate-900/90 border-slate-700/80 hover:border-slate-500/80 focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-400';
 
                           return (
-                            <div key={sIdx} className="flex items-center group animate-set-pop">
+                            <div key={sIdx} className="relative group animate-set-pop">
                               <div
-                                className={`flex items-center h-9 rounded-xl border transition-all duration-150 ${cellClasses}`}
+                                className={`flex items-center h-8 rounded-xl border transition-all duration-150 ${cellClasses}`}
                               >
                                 <input
                                   type="text"
                                   inputMode="numeric"
                                   value={s.reps}
                                   onChange={(e) => updateSetReps(exIdx, sIdx, e.target.value)}
-                                  placeholder={repsPlaceholder}
+                                  placeholder={`#${sIdx + 1}`}
                                   aria-label={`${ex.name || 'Упражнение'}, подход ${sIdx + 1}, повторения`}
-                                  className="w-[56px] h-full px-1.5 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-500"
+                                  className="w-11 h-full px-1 bg-transparent text-center text-xs sm:text-[13px] font-bold text-white outline-none tabular-nums placeholder:text-slate-600 placeholder:text-[11px] placeholder:font-medium"
                                 />
                               </div>
 
@@ -1039,10 +1029,10 @@ export function WorkoutEntryForm({
                                 <button
                                   type="button"
                                   onClick={() => removeSet(exIdx, sIdx)}
-                                  className="ml-0.5 w-4 h-6 rounded text-slate-600 hover:text-rose-400 opacity-50 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition flex items-center justify-center"
+                                  className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#111827] border border-white/15 text-slate-400 hover:text-rose-400 hover:border-rose-400/50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition flex items-center justify-center shadow-sm"
                                   aria-label="Удалить подход"
                                 >
-                                  <X className="w-3 h-3" />
+                                  <X className="w-2.5 h-2.5" />
                                 </button>
                               )}
                             </div>
@@ -1054,9 +1044,9 @@ export function WorkoutEntryForm({
                           onClick={() => addSet(exIdx)}
                           title="Добавить подход"
                           aria-label="Добавить подход"
-                          className="h-9 w-9 rounded-full bg-slate-900/90 border border-dashed border-slate-600/80 text-slate-300 hover:text-blue-300 hover:border-blue-400 hover:bg-blue-500/15 active:scale-90 flex items-center justify-center shrink-0 transition"
+                          className="h-8 w-8 rounded-full bg-slate-900/90 border border-dashed border-slate-600/80 text-slate-300 hover:text-blue-300 hover:border-blue-400 hover:bg-blue-500/15 active:scale-90 flex items-center justify-center shrink-0 transition"
                         >
-                          <Plus className="w-4 h-4" />
+                          <Plus className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
